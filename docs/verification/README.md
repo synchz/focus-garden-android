@@ -1,0 +1,46 @@
+# Verification records
+
+Every PR adds one record here, named after its step, for example `FG-00-project-bootstrap.md`. A record states what was checked, how, and what the result was. A check that did not run is marked "not run", with the reason.
+
+## Evidence levels
+
+| Level | Meaning |
+|---|---|
+| 1 | Structurally valid: the files pass structural checks. |
+| 2 | Discovered: Claude Code lists the skill or agent in a session. |
+| 3 | Invoked: the skill or agent was run and its output recorded. |
+| 4 | Android build verified: the build and unit tests ran and passed. |
+| 5 | Real-device verified: the behavior was checked on a physical device. |
+
+A record names the highest level it reached for each claim.
+
+## What is never committed
+
+Raw session transcripts and personal configuration are never committed. Records hold sanitized summaries only: commands, exit codes, short result excerpts, and paths written as `<toolkit clone>` or `<app repo>`.
+
+## Template
+
+```markdown
+# FG-NN: Title
+Date:
+App commit:
+Toolkit commit:
+Claude Code version:
+Claude model:
+## Capability invoked
+Skill:
+Agent:
+## Files changed
+## Verification
+(Command, Exit code, Result, Artifact for each)
+## Review findings
+## Manual interventions
+## Known limitations
+## Verdict
+PASS / FAIL / NOT RUN
+Approved by:
+```
+
+## Records
+
+- [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
