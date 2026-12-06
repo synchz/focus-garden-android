@@ -37,8 +37,11 @@ class FocusViewModel @Inject constructor(
         selectedPreset.update { preset }
     }
 
+    /**
+     * Requests a new session. The one-active-session rule is enforced by the repository, so this
+     * does not read [uiState]: that value is stale when nothing is collecting it.
+     */
     fun onStartClicked() {
-        if (!uiState.value.canStart) return
         val preset = selectedPreset.value
         viewModelScope.launch { repository.startSession(preset) }
     }

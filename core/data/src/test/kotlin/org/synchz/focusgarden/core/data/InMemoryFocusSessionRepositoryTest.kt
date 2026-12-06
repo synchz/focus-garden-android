@@ -45,6 +45,19 @@ class InMemoryFocusSessionRepositoryTest {
     }
 
     @Test
+    fun startSessionWhileActiveDoesNotCreateAnotherSession() = runTest {
+        val first = repository.startSession(FocusPreset.MINUTES_15)
+        repository.startSession(FocusPreset.MINUTES_50)
+        repository.startSession(FocusPreset.MINUTES_25)
+        repository.cancelActiveSession()
+
+        val next = repository.startSession(FocusPreset.MINUTES_25)
+
+        // Refused starts do not consume ids, so the next session follows the first directly.
+        assertEquals(first.id + 1, next.id)
+    }
+
+    @Test
     fun cancelClearsTheActiveSession() = runTest {
         repository.startSession(FocusPreset.MINUTES_25)
 

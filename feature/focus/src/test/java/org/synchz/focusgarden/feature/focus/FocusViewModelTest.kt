@@ -26,14 +26,16 @@ class FocusViewModelTest {
 
     private class FakeFocusSessionRepository : FocusSessionRepository {
         private val active = MutableStateFlow<FocusSession?>(null)
-        var startCalls = 0
+        var createdCount = 0
             private set
 
         override val activeSession: Flow<FocusSession?> = active
 
         override suspend fun startSession(preset: FocusPreset): FocusSession {
-            startCalls++
-            return FocusSession(id = startCalls.toLong(), preset = preset, startedAtElapsedMillis = 0)
+            // Mirrors the repository contract: a second start returns the active session.
+            active.value?.let { return it }
+            createdCount++
+            return FocusSession(id = createdCount.toLong(), preset = preset, startedAtElapsedMillis = 0)
                 .also { active.value = it }
         }
 
@@ -54,10 +56,16 @@ class FocusViewModelTest {
         Dispatchers.resetMain()
     }
 
-    /** Creates the ViewModel and keeps its state flow subscribed for the duration of the test. */
+    /**
+     * Creates the ViewModel and keeps its state flow subscribed for the duration of the test.
+     * The state uses WhileSubscribed, so without a collector its value stays at the initial state.
+     * The collector runs on an unconfined dispatcher so it is active before the first assertion.
+     */
     private fun TestScope.createViewModel(): FocusViewModel {
         val viewModel = FocusViewModel(repository)
-        backgroundScope.launch { viewModel.uiState.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect {}
+        }
         return viewModel
     }
 
@@ -100,7 +108,8 @@ class FocusViewModelTest {
 
         viewModel.onStartClicked()
 
-        assertEquals(1, repository.startCalls)
+        assertEquals(1, repository.createdCount)
+        assertEquals(1L, viewModel.uiState.value.activeSession?.id)
     }
 
     @Test
