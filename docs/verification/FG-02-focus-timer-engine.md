@@ -44,16 +44,24 @@ Note: `docs/verification/README.md` (the evidence template) is not present on th
 
 | Check | Command | Result |
 |---|---|---|
-| Module list | `./gradlew projects` | Run in CI on this PR, result recorded after the run |
-| Domain classpath | `./gradlew :core:domain:dependencies --configuration compileClasspath` | Run in CI on this PR, result recorded after the run |
-| Unit tests | `./gradlew :core:domain:test :core:data:test testDebugUnitTest` | Run in CI on this PR, result recorded after the run |
-| Lint | `./gradlew lintDebug` | Run in CI on this PR, result recorded after the run |
-| Build | `./gradlew :app:assembleDebug` | Run in CI on this PR, result recorded after the run |
-| APK checksum and artifact | `sha256sum app-debug.apk` | Run in CI on this PR, result recorded after the run |
+| Module list | `./gradlew projects` | PASS in CI (exit 0) |
+| Domain classpath | `./gradlew :core:domain:dependencies --configuration compileClasspath` | PASS in CI (exit 0) |
+| Unit tests | `./gradlew :core:domain:test :core:data:test testDebugUnitTest` | PASS in CI (exit 0): 53 tests, 0 failures |
+| Lint | `./gradlew lintDebug` | PASS in CI (exit 0) |
+| Build | `./gradlew :app:assembleDebug` | PASS in CI (exit 0) |
+| APK checksum and artifact | `sha256sum app-debug.apk` | PASS in CI: artifact `focus-garden-debug-apk` (`app-debug.apk` and `.sha256`), SHA-256 `459807d8a0aa616fccac5f428ebca585dc106ea8836a70556816045c355b0986`, retention 14 days |
 | Local Gradle | any | Not run, reason: shared machine, builds happen in CI |
-| Device or emulator launch | `installDebug` | Not run, no device |
+| Device or emulator launch | `installDebug` | NOT RUN, no device |
 
-Nothing in this change has been compiled. The tests were written against the contract and checked only by reading.
+CI run: https://github.com/synchz/focus-garden-android/actions/runs/47674951887
+
+- Head commit: `1b231047909c617dd48e502059316cdb2fbec70e`
+- Conclusion: success, on the first run
+- Environment: `ubuntu-latest`, Temurin JDK 17, Gradle 8.13 wrapper
+
+Test counts from the CI run: `FocusRulesTest` 13, `ActiveSessionTest` 3, `FocusPresetTest` 2, `InMemoryFocusSessionRepositoryTest` 18, `FocusViewModelTest` 17, 53 in total, 0 failures.
+
+The app was compiled and the tests were executed only in CI. Nothing was compiled or run locally, and nothing was run on a device or emulator.
 
 ## Test coverage written
 
@@ -72,11 +80,11 @@ From the second architect check, details in the evidence files `architect-pre.md
 - Fixed: explicit type arguments on `flatMapLatest` and `flow` to avoid an inference error.
 - Not fixed: a recreated ViewModel can show an old completion again (see limitations).
 - Listed, not added: concurrent start test, resume after the deadline, `WhileSubscribed` restart test, ticker stops while paused test, TimerRing and instrumented tests.
-- Compile risk: the `hiltViewModel` import and Hilt with an internal primary and a public `@Inject` secondary constructor are unverified until CI.
+- Compile risk, now resolved: the `hiltViewModel` import and Hilt with an internal primary and a public `@Inject` secondary constructor were left for CI. They compiled and the tests passed in the CI run.
 
 ## Manual interventions
 
-- None yet. CI failures, if any, will be recorded here.
+- None. CI passed on the first run, so no fixes were needed after it.
 
 ## Known limitations
 
@@ -91,9 +99,9 @@ From the second architect check, details in the evidence files `architect-pre.md
 
 | Criterion | Verdict |
 |---|---|
-| Start, pause, resume and cancel operate correctly | PENDING CI |
-| Only one session can run at a time | PENDING CI |
-| Completion happens once, duplicate events create no duplicate | PENDING CI |
-| Rotation preserves session state | PENDING CI (unit level only, no device) |
-| Fake-clock tests cover every state transition | PENDING CI |
+| Start, pause, resume and cancel operate correctly | PASS in CI (unit tests, 53 passed) |
+| Only one session can run at a time | PASS in CI (repository and ViewModel tests) |
+| Completion happens once, duplicate events create no duplicate | PASS in CI (repository tests including concurrent calls, and ViewModel tests) |
+| Rotation preserves session state | Covered by ViewModel and repository tests only (recreation of the screen and of the ViewModel, passed in CI). NOT RUN on a device. |
+| Fake-clock tests cover every state transition | PASS in CI (`FocusRulesTest` and the repository and ViewModel tests, all with fake clocks) |
 | Module rules unchanged | PASS by reading (no build file changed, no new project dependency) |
