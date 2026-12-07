@@ -135,6 +135,9 @@ class FocusViewModelTest {
     private val clock = FakeClock()
     private val repository = FakeFocusSessionRepository(clock)
 
+    /** Every store a test created, cleared in [tearDown] so no viewModelScope outlives its test. */
+    private val stores = mutableListOf<ViewModelStore>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -142,6 +145,9 @@ class FocusViewModelTest {
 
     @After
     fun tearDown() {
+        // Clearing a store cancels viewModelScope, so no coroutine outlives its test.
+        stores.forEach { it.clear() }
+        stores.clear()
         Dispatchers.resetMain()
     }
 
@@ -150,6 +156,7 @@ class FocusViewModelTest {
      * ViewModel, which is what happens when a screen is closed for good.
      */
     private fun newViewModel(store: ViewModelStore = ViewModelStore()): FocusViewModel {
+        stores += store
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =

@@ -89,7 +89,7 @@ All versions are declared in `gradle/libs.versions.toml`. Existence of each arti
 | androidx hilt-navigation-compose | 1.3.0 | Used for `hiltViewModel()` through its non-deprecated package |
 | kotlinx-coroutines | 1.10.2 | |
 | JUnit | 4.13.2 | |
-| androidx test runner, ext junit | 1.7.0, 1.3.0 | Pinned for the later instrumented-test change. No module uses them yet |
+| androidx test runner, ext junit | 1.7.0, 1.3.0 | Used by the instrumented tests in `:app` |
 | navigation-compose 2.9.8, Room 2.8.4 | not in the catalog | Verified to exist. Added by the change that first uses them (a second destination, and persistence) |
 
 Wrapper checksums (from services.gradle.org):
@@ -109,7 +109,7 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 
 ## Deferred
 
-`:core:designsystem`, Room persistence, Garden and History features, navigation between destinations, use cases, convention plugins, instrumented tests, launcher icon.
+`:core:designsystem`, Room persistence, Garden and History features, navigation between destinations, use cases, convention plugins, launcher icon.
 
 ## Open questions and assumptions
 
@@ -120,7 +120,7 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 | Starting a session while one is active | The repository returns the active session unchanged, and the screen disables the Start button |
 | Timer transition rules | Accepted. Natural expiry credits a session with one completion. Cancel returns to Idle without credit, unless the deadline was already reached, in which case the session is completed and credited instead. Pause, resume and cancel carry the expected session id, checked in the same atomic step as the change, so a request for an earlier session cannot change a later one. Completion acknowledgement is owned by the repository (in memory for now), so recreating the screen does not replay a completion |
 
-Instrumented rotation and dialog tests are added once the emulator job from the scaffold branch is merged into this branch.
+The scaffold branch is merged into the FG-02 branch. Its emulator job runs the instrumented tests there: a launch smoke test, a cancel confirmation test and a rotation test. Their results are recorded in the FG-02 verification record after the first CI run.
 
 ## Checks that show the structure holds
 

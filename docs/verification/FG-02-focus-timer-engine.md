@@ -113,7 +113,25 @@ How the lifecycle tests work, and what they do not show:
 - "Recreation" is a ViewModel cleared through `ViewModelStore.clear()` and a new ViewModel created over the same repository instance. It models a screen that is closed and reopened while the process lives. It is not a real configuration change, and no Activity is involved.
 - "Collectors stopped" means every collector job is cancelled and virtual time moves beyond the 5 second `WhileSubscribed` timeout, so the upstream flow and the ticker are cancelled. The tests check that the fake clock read count does not grow afterwards, then advance the fake clock and resubscribe.
 - Process death is not covered, because storage is in memory. A killed process loses the session.
-- Not covered: the Compose screen, the dialog and rotation on a device. Instrumented rotation and dialog tests are added once the emulator job from the scaffold branch is merged into this branch.
+- Not covered by unit tests: the Compose screen, the dialog and rotation on a device. These are covered by the instrumented tests described in the next section.
+
+## Merge of the scaffold branch and instrumented tests
+
+The FG-01 scaffold branch is merged into this branch. It brings the emulator CI job, `LaunchSmokeTest`, the androidTest dependencies, the architecture check script and pinned actions. The instrumented tests now run in CI on this branch.
+
+Conflicts and how they were resolved:
+
+- `FocusScreen.kt`: this branch's layout, controls and cancel dialog are kept. The scaffold's test tags are kept too, with a single `FocusTestTags` object in `FocusTestTags.kt` (the copy the scaffold added inside `FocusScreen.kt` is removed). `TITLE` and `SESSION_STATUS` were added to it. The title tag is applied in the shared header and the status text (new string "Session running", or "Paused") in both the portrait and the landscape arrangement. The scaffold's static "session started" text and its single-callback cancel button are replaced by this branch's session-scoped controls.
+- `FocusViewModelTest.kt`: this branch's fake repository, fake clock and helpers are kept. The scaffold's cleanup is kept in a form that fits them: every `ViewModelStore` a test creates is recorded and cleared in `tearDown`.
+- Callers of `pauseSession`, `resumeSession`, `cancelActiveSession` and `FocusScreen` were checked by search. `:app` only calls `FocusRoute()`, so it needs no change.
+
+Instrumented tests (`app/src/androidTest`, real application and Hilt graph, `createAndroidComposeRule<MainActivity>()`). Each ends in Idle because the repository is an in-memory singleton:
+
+- `LaunchSmokeTest`: updated so that after tapping cancel it taps the dialog confirm action, then expects idle.
+- `CancelConfirmationTest`: start, cancel, keep going (still running), cancel, discard (idle).
+- `RotationTest`: start, rotate to landscape, check the running status and that pause and cancel can be scrolled to and are displayed, pause, check resume is reachable, rotate back to portrait and check the paused state, resume, `recreate()` the activity and check the session survives, then cancel and confirm. The orientation request is reset to unspecified afterwards.
+
+Results: not run yet. They are recorded here after the CI run. Nothing was built or run locally for this merge.
 
 ## Review findings
 
@@ -135,7 +153,7 @@ From the second architect check, details in the evidence files `architect-pre.md
 - In-memory only: sessions and completions are lost when the process ends (Room is PR 03).
 - No notification, alarm or foreground service. Completion is reconciled when the app returns to the foreground or reopens, so a session that ends in the background shows as complete only then.
 - The first frame after recreation can show Idle before the first real state.
-- No device run, no Compose or instrumented tests. The cancel dialog and the landscape layout have not been seen on a screen.
+- Instrumented tests are written but their results are pending the CI run. The cancel dialog and the landscape layout have not been seen on a screen by hand.
 - The cancel dialog state and the selected length live in the ViewModel, so they survive rotation but not process death.
 - `MINUTES_1` remains a production preset.
 

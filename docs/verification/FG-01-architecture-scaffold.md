@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-06 |
-| App commit | Pending (set when the change is committed) |
+| App commit | 73ac855 (verified by CI run 47765331115). Earlier: 11e7ae9 was verified by CI run 47672251780, and 58ea28a changed only this record |
 | Toolkit commit | 527d975 |
 | Claude Code version | 2.1.332 |
 | Claude model | claude-sonnet-5-5 |
@@ -25,7 +25,7 @@
 
 Root: `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle/wrapper/gradle-wrapper.properties`.
 
-CI and docs: `.github/workflows/android-ci.yml`, `docs/architecture/001-architecture-decision.md`, `docs/verification/FG-01-architecture-scaffold.md`.
+CI and docs: `.github/workflows/android-ci.yml`, `.github/scripts/check-architecture.sh`, `.github/scripts/launch-smoke.sh`, `docs/architecture/001-architecture-decision.md`, `docs/verification/FG-01-architecture-scaffold.md`.
 
 `:core:domain`: `FocusPreset`, `FocusSession`, `Clock`, `FocusSessionRepository`, tests `FocusPresetTest`, `FocusSessionTest`.
 
@@ -33,7 +33,7 @@ CI and docs: `.github/workflows/android-ci.yml`, `docs/architecture/001-architec
 
 `:feature:focus`: `FocusUiState`, `FocusViewModel`, `FocusScreen` (route and stateless screen), strings, test `FocusViewModelTest`.
 
-`:app`: `FocusGardenApplication`, `MainActivity`, `di/DataModule`, `ui/theme` (`Theme`, `Color`), manifest, strings, day and night window themes.
+`:app`: instrumented test `LaunchSmokeTest`, `FocusGardenApplication`, `MainActivity`, `di/DataModule`, `ui/theme` (`Theme`, `Color`), manifest, strings, day and night window themes.
 
 ## Verification
 
@@ -47,7 +47,13 @@ CI results:
   - Conclusion: success
   - Environment: ubuntu-latest, Temurin JDK 17, Gradle 8.13 via the wrapper
   - Every step passed.
-- Evidence level reached for the architecture capability: 4 (Android build verified in CI).
+- Run 3: https://github.com/synchz/focus-garden-android/actions/runs/47765331115
+  - Workflow: Android CI, event `pull_request`
+  - Head commit: 73ac855
+  - Conclusion: success
+  - Job `build` (id 146449068890): success. Module listing, architecture boundary check (`.github/scripts/check-architecture.sh`), unit tests (16 of 16 passed, 0 failures), `lintDebug` and `assembleDebug` all passed.
+  - Job `emulator-launch` (id 146449068529): success. See Launch on emulator.
+- Evidence level reached for the architecture capability: 4 (Android build verified in CI). The emulator launch below is an emulator result only, not a physical device result.
 
 | Check | Command | Result |
 |---|---|---|
@@ -61,7 +67,39 @@ CI results:
 | Static: feature has no dependency on data | `grep` for `core:data` in `feature` build and sources | Passed locally (only a comment in the build file mentions it, no `project(":core:data")`) |
 | Static: data depends only on domain | read `core/data/build.gradle.kts` | Passed locally (one project dependency, `:core:domain`) |
 | Wrapper jar checksum | sha256 of the downloaded jar against the published `.sha256` | Passed locally (matched) |
-| Launch on a device or emulator | `installDebug` and start the app | NOT RUN, reason: no physical device attached yet. A manual check on a phone is planned before this PR's evidence reaches level 5 |
+| Launch on a physical device | `installDebug` and start the app on a phone | NOT RUN, reason: no physical device attached yet. A manual check on a phone is planned before this PR's evidence reaches level 5 |
+
+Checks added after CI run 2, results from CI run 3 (head 73ac855):
+
+| Check | Command | Result |
+|---|---|---|
+| Architecture boundaries | `.github/scripts/check-architecture.sh` (replaces the print-only domain classpath step in the `build` job) | PASS (CI run 3, job `build`). The static layer was also run locally against a copy with deliberately broken build files, where it reported each violation and exited 1, and it passed on the real files |
+| Unit tests, lint, assemble | same commands as above | PASS (CI run 3, job `build`): 16 of 16 unit tests passed with 0 failures, `lintDebug` passed, `assembleDebug` passed |
+| Launch on emulator and instrumented test | job `emulator-launch`, see Launch on emulator | PASS (CI run 3, job `emulator-launch`) |
+
+The architecture check fails when `:core:domain` has a project dependency or an Android, AndroidX, Hilt, Dagger or KSP library or plugin, when `:core:data` depends on a project other than `:core:domain`, when `:feature:focus` depends on `:core:data` or `:app`, or when any module depends on `:app`. It also reads the `:core:domain` compile classpath and fails on any `android`, `androidx` or `com.google.dagger` artifact. An unknown module build file also fails the check, so a new module must be added to the script.
+
+Other changes in this round: every action in the workflow is pinned to a full commit SHA with the tag as a comment, checkout uses `persist-credentials: false`, and `FocusViewModelTest` now creates each ViewModel through a `ViewModelStore` that is cleared after every test, so `viewModelScope` is cancelled. These were not run locally.
+
+## Launch on emulator
+
+Run in CI on this PR (run 47765331115, head 73ac855, job id 146449068529). Result: PASS on an emulator.
+
+- Job: `emulator-launch` in `.github/workflows/android-ci.yml`, ubuntu-latest, 45 minute timeout, parallel to `build`.
+- Emulator: API 34, x86_64, `google_apis`, `pixel_6` profile, animations disabled, headless with software rendering, started by `reactivecircus/android-emulator-runner` after KVM is enabled.
+- Steps: assemble the debug APK and the instrumented test APK, print the APK SHA-256 to the log and the step summary, then run `.github/scripts/launch-smoke.sh` and `./gradlew :app:connectedDebugAndroidTest` on the emulator.
+- Smoke script passes only if: the APK installs, `am start -W` reports `Status: ok`, the process id for `org.synchz.focusgarden` exists after a short wait, and logcat has no `FATAL EXCEPTION` for the package. It saves a screenshot and logcat.
+- Instrumented test: `LaunchSmokeTest` starts the real application and `MainActivity`, checks the Focus screen is shown, selects the 15 minute preset, starts a session, checks the running state, cancels it and checks the screen is idle again.
+- Artifact `focus-garden-emulator-launch` (always uploaded): screenshot, logcat, APK checksum, `app/build/reports/androidTests/` and `app/build/outputs/androidTest-results/`.
+
+Recorded results from CI run 3:
+
+- Environment: API 34 `google_apis` x86_64 emulator, `pixel_6` profile, `reactivecircus/android-emulator-runner` v2.38.0 on ubuntu-latest with KVM.
+- Debug APK SHA-256: `61947a9202259327930a14ebe671b65aef312f97be8741fca15ef42678ac7ac9`. This APK was built inside the `emulator-launch` job. The `build` job builds its own APK from the same commit, so it is a separate build and its checksum is not claimed to match.
+- `launch-smoke.sh`: PASS. `adb install` succeeded, `am start -W` reported `Status: ok`, the process was still running afterwards (pid 3248), and logcat had no `FATAL EXCEPTION` for `org.synchz.focusgarden`. The screenshot and logcat are saved in the artifact `focus-garden-emulator-launch`.
+- `connectedDebugAndroidTest`: PASS. `LaunchSmokeTest.focusScreenStartsAndCancelsASession` passed, 1 of 1, on `emulator-5554` (Android 14), in 6.9 s. The Focus screen was shown, the 15 minute preset was selected, the session started and was shown as running, it was cancelled, and the screen returned to idle.
+
+The real-device check is separate and stays NOT RUN. An emulator result does not replace it.
 
 Wrapper checksums:
 
@@ -79,6 +117,11 @@ From the read-only architect check of the generated structure (nothing was compi
 - No `.gitignore` in this change, as another PR owns it.
 - Suggestion first not acted on: `onStartClicked` read state that may be the initial value when no collector is subscribed. This was later fixed, see the CI run 1 note under Manual interventions.
 
+## Notes for later PRs
+
+- Process note: future PRs keep skill invocation, recommendation, architect review, maintainer decision and code generation as separate commits where practical.
+- Retained: the Gradle wrapper comes from the official Gradle distribution with its checksum verified (see Manual interventions and Wrapper checksums).
+
 ## Manual interventions
 
 - The wrapper files `gradlew`, `gradlew.bat` and `gradle-wrapper.jar` were downloaded from the official gradle/gradle repository at tag v8.13.0 and checked against the published checksum, instead of being generated by a local Gradle run.
@@ -89,7 +132,7 @@ From the read-only architect check of the generated structure (nothing was compi
 
 - In-memory repository only. Sessions are lost when the process ends.
 - The timer engine is not implemented. The Start button records an active session and the screen says the countdown is not built yet.
-- No device launch yet (not run on a device).
+- No launch on a physical device yet (not run). The emulator launch passed in CI run 3 and is a separate check.
 - No launcher icon.
 - Branch protection is unavailable on the private repository.
 - CI workflow triggers only on pull requests and pushes to beta, develop and main.
@@ -104,7 +147,10 @@ From the read-only architect check of the generated structure (nothing was compi
 | Feature does not depend on data | PASS statically |
 | Data depends only on domain | PASS statically |
 | Wrapper pinned and verified | PASS for jar checksum, and CI ran Gradle 8.13 via the wrapper |
-| Unit tests pass | PASS (CI run 2, 16 tests, 0 failures) |
-| Lint has no errors | PASS (CI run 2) |
-| Debug build assembles | PASS (CI) |
-| App launches to the Focus screen | NOT RUN on a device (compiles and passes lint only) |
+| Unit tests pass | PASS (CI run 2 and CI run 3, 16 tests, 0 failures) |
+| Lint has no errors | PASS (CI run 2 and CI run 3) |
+| Debug build assembles | PASS (CI run 2 and CI run 3) |
+| App launches to the Focus screen | PASS on an emulator (CI run 3: API 34 emulator, smoke script and `LaunchSmokeTest` both passed). Physical device: NOT RUN |
+| Module boundaries checked by a script that fails CI | PASS (CI run 3, `check-architecture.sh` passed in job `build`) |
+
+Overall: every criterion passes in CI at head 73ac855 (run 47765331115, conclusion success). The one open item is the launch check on a physical device, which was not run. Evidence level stays at 4 until that check is done.

@@ -144,6 +144,7 @@ fun FocusScreen(
                     ) {
                         Header()
                         PresetRow(state, onPresetSelected)
+                        SessionStatus(state)
                         CompletedMessage(state)
                         Controls(
                             state, onStartClicked, onPauseClicked, onResumeClicked,
@@ -162,6 +163,7 @@ fun FocusScreen(
                     Header()
                     PresetRow(state, onPresetSelected)
                     ring()
+                    SessionStatus(state)
                     CompletedMessage(state)
                     Controls(
                         state, onStartClicked, onPauseClicked, onResumeClicked,
@@ -198,6 +200,7 @@ private fun Header() {
     Text(
         text = stringResource(R.string.focus_title),
         style = MaterialTheme.typography.headlineMedium,
+        modifier = Modifier.testTag(FocusTestTags.TITLE),
     )
     Text(
         text = stringResource(R.string.focus_choose_length),
@@ -218,6 +221,20 @@ private fun PresetRow(state: FocusUiState, onPresetSelected: (FocusPreset) -> Un
             )
         }
     }
+}
+
+@Composable
+private fun SessionStatus(state: FocusUiState) {
+    val text = when (state.status) {
+        FocusStatus.RUNNING -> stringResource(R.string.focus_session_running)
+        FocusStatus.PAUSED -> stringResource(R.string.focus_status_paused)
+        else -> return
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.testTag(FocusTestTags.SESSION_STATUS),
+    )
 }
 
 @Composable
