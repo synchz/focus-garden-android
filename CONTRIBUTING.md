@@ -8,7 +8,7 @@
 
 Open every pull request against `beta`. Do not push directly to `beta`, `develop` or `main`. Never force-push.
 
-Branch protection is not enabled on this repository for now (the hosting plan does not allow it for a private repository). The rules above are followed by process until that changes. See `docs/verification/FG-00-project-bootstrap.md`.
+`main` and `develop` are protected by the host: a pull request is required before merging, and force pushes and deletions are blocked. `beta` is the integration branch for feature pull requests and is not protected by the host; changes still land on it through pull requests by process. See `docs/verification/FG-00-project-bootstrap.md`.
 
 ## Branch naming
 
