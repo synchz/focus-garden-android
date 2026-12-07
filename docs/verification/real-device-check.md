@@ -51,6 +51,8 @@ Use the 1 minute preset where you can, so waiting is short.
 - C17 `crash-log.txt` has no entry for org.synchz.focusgarden.
 
 ## Results
+The 7 December 2026 maintainer report is in [physical-device-check-2026-12-07.md](physical-device-check-2026-12-07.md).
+
 | Item | Value |
 |---|---|
 | Device manufacturer and model | |
