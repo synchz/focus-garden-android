@@ -111,24 +111,6 @@ set_rotation() {
   fi
 }
 
-# Prints "width height" of the root node of UI dump $1, or nothing.
-dump_size() {
-  python3 -I - "$1" <<'PY'
-import re, sys
-import xml.etree.ElementTree as ET
-try:
-    root = ET.parse(sys.argv[1]).getroot()
-except (ET.ParseError, OSError):
-    sys.exit(0)
-for node in root.iter("node"):
-    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
-    if m:
-        x1, y1, x2, y2 = map(int, m.groups())
-        print(x2 - x1, y2 - y1)
-        break
-PY
-}
-
 # ensure_orientation <portrait|landscape>: portrait waits up to 15 s. Landscape makes up to 3 attempts,
 # each toggling wm user-rotation free then lock 1, bringing the app to the foreground and waiting up to
 # 15 s. Returns 1 when the orientation was not reached.
@@ -149,27 +131,50 @@ ensure_orientation() {
   return 1
 }
 
+# display_size: prints "width height" of the display as it is drawn now, from a screencap PNG header.
+# Unlike wm size (the natural size) it follows rotation. Never read this from a UI dump node: a system
+# dialog is a node too (an ANR dialog measured 1024x506).
+display_size() {
+  local png="$WORK/orient.png"
+  adb exec-out screencap -p > "$png" 2>/dev/null || true
+  png_size "$png"
+}
+
 # wait_orientation <portrait|landscape> [seconds]: polls until the display has that orientation, using
-# the UI dump root bounds or dumpsys mCurrentRotation. Fails after the timeout (default 15 s).
+# the screencap size (the drawn display), then dumpsys mCurrentRotation combined with wm size. Clears a
+# system dialog first and again every 5 s. Fails after the timeout (default 15 s).
 wait_orientation() {
-  local want="$1" seconds="${2:-15}" i size w h rot
+  local want="$1" seconds="${2:-15}" i size="" w h rot="" pw ph nat_land
   for ((i = 0; i < seconds; i++)); do
-    size=""
-    if dump_ui "$WORK/orient.xml"; then size="$(dump_size "$WORK/orient.xml")"; fi
+    if [ $((i % 5)) -eq 0 ]; then recover_foreground; fi
+    size="$(display_size)"
     if [ -n "$size" ]; then
       read -r w h <<< "$size"
       if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then return 0; fi
       if [ "$want" = portrait ] && [ "$h" -gt "$w" ]; then return 0; fi
     else
       rot="$(adb shell dumpsys window displays 2>/dev/null | grep -io 'mCurrentRotation=[A-Za-z_0-9]*' | head -1 || true)"
-      case "$want:${rot#*=}" in
-        landscape:1 | landscape:3 | landscape:ROTATION_90 | landscape:ROTATION_270) return 0 ;;
-        portrait:0 | portrait:2 | portrait:ROTATION_0 | portrait:ROTATION_180) return 0 ;;
+      rot="${rot#*=}"
+      nat_land=0
+      size="$(physical_size)"
+      if [ -n "$size" ]; then read -r pw ph <<< "$size"; if [ "$pw" -gt "$ph" ]; then nat_land=1; fi; fi
+      case "$rot" in
+        1 | 3 | ROTATION_90 | ROTATION_270) rot=odd ;;
+        0 | 2 | ROTATION_0 | ROTATION_180) rot=even ;;
+        *) rot="" ;;
       esac
+      if [ -n "$rot" ]; then
+        # Landscape when an odd rotation turns a natural portrait panel, or an even one leaves a natural landscape one.
+        if { [ "$rot" = odd ] && [ "$nat_land" = 0 ]; } || { [ "$rot" = even ] && [ "$nat_land" = 1 ]; }; then
+          [ "$want" = landscape ] && return 0
+        else
+          [ "$want" = portrait ] && return 0
+        fi
+      fi
     fi
     sleep 1
   done
-  log "NOTE: display did not become $want within ${seconds}s (${size:-no dump size}, ${rot:-no rotation info})"
+  log "NOTE: display did not become $want within ${seconds}s (screencap ${size:-none}, rotation ${rot:-no rotation info})"
   return 1
 }
 
@@ -286,20 +291,57 @@ collect_diag() {
   return 0
 }
 
-# recover_foreground: when the window with focus is not the app (a system or ANR dialog, a crash dialog),
-# presses BACK once and starts the activity again, then waits 3 s. At most 2 rounds.
+# dialog_package <focus line>: prints the package named after the colon in "Application Not Responding:
+# <package>}" or "Application Error: <package>}", or nothing.
+dialog_package() {
+  echo "$1" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1
+}
+
+# dismiss_system_dialog <focus line>: clears an ANR or crash dialog. Taps "Close app" (aerr_close) from a
+# fresh UI dump; when the tap is not possible or the dialog stays, force-stops the package the dialog names.
+dismiss_system_dialog() {
+  local focus="$1" dump="$WORK/dialog.xml" pkg now
+  pkg="$(dialog_package "$focus")"
+  if dump_ui "$dump" && has_node "$dump" android:id/aerr_close; then
+    log "NOTE: dismissing system dialog (${pkg:-unknown package}) by tapping aerr_close"
+    tap_node "$dump" android:id/aerr_close || true
+    sleep 2
+    now="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+    case "$now" in
+      *"Not Responding"* | *"Application Error"*) ;;
+      *) return 0 ;;
+    esac
+    log "NOTE: dialog still showing after tapping aerr_close"
+  fi
+  if [ -n "$pkg" ]; then
+    log "NOTE: force-stopping $pkg to clear its dialog"
+    adb shell am force-stop "$pkg" || true
+    sleep 1
+  else
+    log "NOTE: system dialog without a known package, cannot force-stop"
+  fi
+}
+
+# recover_foreground: when the window with focus is not the app, or is an ANR or crash dialog (even the
+# app's own), dismisses the dialog (see dismiss_system_dialog) and starts the activity again, then waits
+# 3 s. BACK does not close an ANR dialog, so it is only pressed for other windows. At most 3 rounds.
 recover_foreground() {
   local n focus
-  for n in 1 2; do
+  for n in 1 2 3; do
     focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
     case "$focus" in
+      *"Not Responding"* | *"Application Error"*)
+        dismiss_system_dialog "$focus" ;;
       *"$PACKAGE"*) return 0 ;;
+      *)
+        log "NOTE: app is not the focused window (${focus:-no focus info}); BACK and restart, round $n of 3"
+        adb shell input keyevent KEYCODE_BACK || true ;;
     esac
-    log "NOTE: app is not the focused window (${focus:-no focus info}); BACK and restart, round $n of 2"
-    adb shell input keyevent KEYCODE_BACK || true
     adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
     sleep 3
   done
+  focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+  log "NOTE: app still not focused after recovery (${focus:-no focus info})"
   return 0
 }
 
