@@ -151,6 +151,7 @@ class FocusViewModel internal constructor(
                 status = FocusStatus.COMPLETED,
                 remainingMillis = 0L,
                 totalMillis = completion.focusedMillis,
+                completionId = completion.id,
             )
         }
         val presetMillis = preset.duration.inWholeMilliseconds
