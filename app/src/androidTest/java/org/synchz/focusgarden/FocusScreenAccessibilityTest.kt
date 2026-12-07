@@ -3,7 +3,9 @@ package org.synchz.focusgarden
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -128,7 +130,7 @@ class FocusScreenAccessibilityTest {
         show(TestStates.confirmingCancel())
         composeRule.onNodeWithText("Discard this session?")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Discard session").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.OnClick))
-        composeRule.onNodeWithText("Keep going").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.OnClick))
+        composeRule.onNodeWithText("Discard session").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+        composeRule.onNodeWithText("Keep going").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
     }
 }
