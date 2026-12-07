@@ -104,7 +104,7 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 - In-memory data is lost when the process ends. Room replaces the data module's implementation and the binding in `:app` later. Feature and domain code do not change.
 - `:core:data` becomes an Android library with KSP when Room arrives.
 - Four modules means four build files and some repeated configuration, accepted for the enforced boundaries.
-- The Focus screen drives the timer engine: start, pause, resume, cancel and completion on the in-memory repository. Completion is reconciled when the app returns to the foreground.
+- The Focus screen drives the timer engine: start, pause, resume, cancel (after a confirmation) and completion on the in-memory repository. Completion is reconciled when the app returns to the foreground.
 - Checks in this repository show that boundaries are declared and compile. They do not show the design is right for the product.
 
 ## Deferred
@@ -118,6 +118,9 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 | Is there a minimum session length or a completed versus abandoned rule? | Not yet specified. No use case now |
 | Sync or backend? | None. Offline only |
 | Starting a session while one is active | The repository returns the active session unchanged, and the screen disables the Start button |
+| Timer transition rules | Accepted. Natural expiry credits a session with one completion. Cancel returns to Idle without credit, unless the deadline was already reached, in which case the session is completed and credited instead. Pause, resume and cancel carry the expected session id, checked in the same atomic step as the change, so a request for an earlier session cannot change a later one. Completion acknowledgement is owned by the repository (in memory for now), so recreating the screen does not replay a completion |
+
+Instrumented rotation and dialog tests are added once the emulator job from the scaffold branch is merged into this branch.
 
 ## Checks that show the structure holds
 

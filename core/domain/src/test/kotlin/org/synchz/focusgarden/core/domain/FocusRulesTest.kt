@@ -118,4 +118,53 @@ class FocusRulesTest {
 
         assertEquals(planned, FocusRules.remainingMillis(session, 5_000L))
     }
+
+    @Test
+    fun pauseJustBeforeTheDeadlineIsAllowed() {
+        val paused = FocusRules.pause(running(at = 0L), planned - 1)
+
+        assertNotNull(paused)
+        assertEquals(1L, FocusRules.remainingMillis(paused!!, planned + 500 * minute))
+    }
+
+    @Test
+    fun pauseAtTheDeadlineIsRefusedSoTheSessionCanBeCompleted() {
+        val session = running(at = 0L)
+
+        assertNull(FocusRules.pause(session, planned))
+        assertNotNull(FocusRules.complete(session, planned))
+    }
+
+    @Test
+    fun pauseAfterTheDeadlineIsRefused() {
+        assertNull(FocusRules.pause(running(at = 0L), planned + 1))
+        assertNull(FocusRules.pause(running(at = 0L), planned + 99 * minute))
+    }
+
+    @Test
+    fun resumeOfAPausedSessionWithTimeLeftIsAllowedAtAnyLaterReading() {
+        val paused = FocusRules.pause(running(at = 0L), planned - 1)!!
+
+        assertNotNull(FocusRules.resume(paused, planned))
+        assertNotNull(FocusRules.resume(paused, planned + 1_000 * minute))
+    }
+
+    @Test
+    fun resumeOfAPausedSessionWithNoTimeLeftIsRefused() {
+        val exhausted = ActiveSession(
+            id = 1,
+            preset = preset,
+            status = SessionStatus.PAUSED,
+            accumulatedElapsedMillis = planned,
+            lastResumeMillis = 0L,
+        )
+
+        assertNull(FocusRules.resume(exhausted, planned))
+        assertNull(FocusRules.resume(exhausted, planned + 1))
+    }
+
+    @Test
+    fun resumeAtTheDeadlineOfARunningSessionIsRefused() {
+        assertNull(FocusRules.resume(running(at = 0L), planned))
+    }
 }

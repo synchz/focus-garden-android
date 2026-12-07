@@ -12,6 +12,10 @@ data class FocusUiState(
     val status: FocusStatus = FocusStatus.IDLE,
     val remainingMillis: Long = FocusPreset.MINUTES_25.duration.inWholeMilliseconds,
     val totalMillis: Long = FocusPreset.MINUTES_25.duration.inWholeMilliseconds,
+    /** Id of the active session this state shows, or null when there is none. */
+    val sessionId: Long? = null,
+    /** Id of the session the open cancel confirmation is about, or null when it is closed. */
+    val pendingCancelSessionId: Long? = null,
 ) {
     /** Share of the session that is done, from 0 (just started) to 1 (complete). */
     val progress: Float

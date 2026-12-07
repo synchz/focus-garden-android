@@ -17,18 +17,29 @@ object FocusRules {
         lastResumeMillis = nowMillis,
     )
 
-    /** Banks the time since the last resume and stops the countdown. Null unless running. */
+    /**
+     * Banks the time since the last resume and stops the countdown.
+     *
+     * Precondition: [nowMillis] is before the deadline. At or after the deadline the session is
+     * complete, so this returns null and the caller must complete the session instead. Also null
+     * unless the session is running.
+     */
     fun pause(session: ActiveSession, nowMillis: Long): ActiveSession? {
         if (session.status != SessionStatus.RUNNING) return null
+        if (isExpired(session, nowMillis)) return null
         return session.copy(
             status = SessionStatus.PAUSED,
             accumulatedElapsedMillis = elapsedMillis(session, nowMillis),
         )
     }
 
-    /** Restarts the countdown from [nowMillis]. Null unless paused. */
+    /**
+     * Restarts the countdown from [nowMillis]. Null unless paused. Also null for a paused session
+     * that has no time left, which [pause] never produces: such a session must be completed.
+     */
     fun resume(session: ActiveSession, nowMillis: Long): ActiveSession? {
         if (session.status != SessionStatus.PAUSED) return null
+        if (isExpired(session, nowMillis)) return null
         return session.copy(status = SessionStatus.RUNNING, lastResumeMillis = nowMillis)
     }
 

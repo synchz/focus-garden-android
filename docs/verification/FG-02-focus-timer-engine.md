@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-06 |
-| App commit | Pending (set when the change is committed) |
+| App commit | Earlier verified commit `1b23104` (CI run 47674951887). The fixes in this round are not committed or built yet |
 | Toolkit commit | 527d975bc0565fdd946471d99635b95b1227117a |
 | Claude Code version | 2.1.332 |
 | Claude model | claude-sonnet-5-5 |
@@ -16,11 +16,31 @@ Note: `docs/verification/README.md` (the evidence template) is not present on th
 - Skill: none invoked in this change. `android-select-architecture` does not apply because the structure is already decided in `docs/architecture/001-architecture-decision.md`.
 - Agent `android-agent-toolkit:android-architect`, invoked read-only twice: once before editing (where the state machine, the one-session rule, completion idempotency and ticking should live) and once on the finished diff. The toolkit has no feature generation capability yet (planned), so the code was written by the main Claude Code session.
 
+## Fix round after the first CI run
+
+The first version (`1b23104`) passed CI. Four blocking problems and several smaller ones were found in it afterwards. This round fixes them. **None of the changes in this round has been compiled or run.** They are verified by the next CI run, and its result is recorded here after the run, not before.
+
+| Id | Problem | Fix |
+|---|---|---|
+| B01 | Cancel acted at once | Cancel opens a confirmation dialog (`pendingCancelSessionId` in `FocusUiState`, held in the ViewModel). The dialog closes when its session is no longer active. Confirming after expiry keeps the completion |
+| B02 | An old completion could reappear after the ViewModel was recreated | Acknowledgement moved into the repository (`FocusRepositoryState.lastAcknowledgedCompletionId`, `acknowledgeCompletion`). Start, applied cancel, preset selection and a Done button acknowledge |
+| B03 | Pause, resume and cancel could hit a later session | The repository calls take `expectedSessionId`, checked inside the same lock, and return a `SessionMutationResult`. The screen passes the id it showed |
+| B04 | Lifecycle tests did not stop the collectors | New tests cancel every collector, pass the 5 second timeout and check that the clock is no longer read |
+| B05 | Controls could be unreachable after rotation | The screen scrolls, has a landscape arrangement and an adaptive ring size, and every element has a test tag (`FocusTestTags`) |
+| N01 | Preset after completion | Selecting a preset acknowledges the completion and shows Idle with that length |
+| N02 | Snapshot | One immutable `FocusRepositoryState` flow, replaced once per transition. `activeSession` and `completedSessions` are derived from it |
+| N03 | Pause or resume at the deadline | `FocusRules.pause` and `resume` return null at or after the deadline (documented precondition) |
+| N04, N05 | Concurrency tests | Added, with bounded waits and executor shutdown in `finally` |
+| N06 | Foreground refresh | `onForegrounded` also restarts the clock reading, so the display updates without waiting for a tick |
+| N07 | Records | This file and the ADR |
+
+All non-blocking items were done. Nothing was skipped.
+
 ## Design
 
-- `:core:domain` (pure Kotlin): `ActiveSession` (id, preset, status, accumulated elapsed millis, last resume clock reading), `CompletedSession`, `FocusRules` (start, pause, resume, elapsed, remaining, isExpired, complete as pure functions that take a clock reading), and an extended `FocusSessionRepository` (pause, resume, cancel, idempotent `completeIfExpired`, `completedSessions` flow).
-- `:core:data`: `InMemoryFocusSessionRepository` applies the rules under one lock and reads the clock once per operation. Every mutating call completes an expired session first, so a pause or cancel after the deadline completes it, and cancelling gives no completion before the deadline.
-- `:feature:focus`: `FocusUiState` (Idle, Running, Paused, Completed, remaining, progress, enabled actions), `FocusViewModel` (ticker built as a flow under `WhileSubscribed`, remaining recomputed from the injected Clock, injected tick interval through an internal constructor and a public `@Inject` constructor, `onForegrounded`), `TimerRing` (stateless Canvas with an animated sweep and a content description), `FocusScreen`, and an `ON_START` lifecycle effect in `FocusRoute`.
+- `:core:domain` (pure Kotlin): `ActiveSession` (id, preset, status, accumulated elapsed millis, last resume clock reading), `CompletedSession`, `FocusRules` (start, pause, resume, elapsed, remaining, isExpired, complete as pure functions that take a clock reading), `FocusRepositoryState` (active session, completions, acknowledgement mark) and `SessionMutationResult`, and an extended `FocusSessionRepository` (a `state` flow, session-scoped pause, resume and cancel, `acknowledgeCompletion`, idempotent `completeIfExpired`).
+- `:core:data`: `InMemoryFocusSessionRepository` applies the rules under one lock, reads the clock once per operation and publishes one snapshot per transition. Every mutating call completes an expired session first, so a pause or cancel after the deadline completes it, and cancelling gives no completion before the deadline.
+- `:feature:focus`: `FocusUiState` (Idle, Running, Paused, Completed, remaining, progress, enabled actions), `FocusViewModel` (ticker built as a flow under `WhileSubscribed`, remaining recomputed from the injected Clock, injected tick interval through an internal constructor and a public `@Inject` constructor, `onForegrounded`), `TimerRing` (stateless Canvas with an animated sweep and a content description), `FocusScreen` (scrollable, portrait and landscape arrangements, cancel confirmation dialog), `FocusTestTags`, and an `ON_START` lifecycle effect in `FocusRoute`.
 - `:app`: `ElapsedRealtimeClock` (`SystemClock.elapsedRealtime()`) bound in `DataModule`.
 - Module rules are unchanged. No `:core:designsystem`.
 
@@ -36,11 +56,14 @@ Note: `docs/verification/README.md` (the evidence template) is not present on th
 
 - Domain: `ActiveSession`, `CompletedSession`, `FocusRules`, `FocusSessionRepository` (changed), `FocusSession` (removed). Tests: `FocusRulesTest`, `ActiveSessionTest`, `FocusSessionTest` (removed).
 - Data: `InMemoryFocusSessionRepository` (changed), `InMemoryFocusSessionRepositoryTest` (rewritten).
-- Feature: `FocusUiState`, `FocusViewModel`, `FocusScreen`, `TimerRing` (new), `strings.xml`, `FocusViewModelTest` (rewritten).
+- Feature: `FocusUiState`, `FocusViewModel`, `FocusScreen`, `TimerRing` (new), `FocusTestTags` (new, fix round), `strings.xml`, `FocusViewModelTest` (rewritten).
+- Fix round: also `FocusRepositoryState` (new), `SessionMutationResult` (in `FocusSessionRepository.kt`), `FocusRules`, and the three test files for domain rules, repository and ViewModel.
 - App: `time/ElapsedRealtimeClock` (new), `di/DataModule`.
 - Docs: `docs/architecture/001-architecture-decision.md`, this record.
 
 ## Verification
+
+Results below are for the earlier verified commit `1b23104` (CI run 47674951887). They do not cover the fix round. The fix round is verified by the next CI run and the result is recorded after that run.
 
 | Check | Command | Result |
 |---|---|---|
@@ -55,7 +78,7 @@ Note: `docs/verification/README.md` (the evidence template) is not present on th
 
 CI run: https://github.com/synchz/focus-garden-android/actions/runs/47674951887
 
-- Head commit: `1b231047909c617dd48e502059316cdb2fbec70e`
+- Head commit (earlier verified commit): `1b231047909c617dd48e502059316cdb2fbec70e`
 - Conclusion: success, on the first run
 - Environment: `ubuntu-latest`, Temurin JDK 17, Gradle 8.13 wrapper
 
@@ -65,11 +88,32 @@ The app was compiled and the tests were executed only in CI. Nothing was compile
 
 ## Test coverage written
 
-- `FocusRulesTest` (13): start, pause, resume, remaining from clock readings, clamping, paused time not counted, illegal transitions (pause when paused, resume when running), expiry, completion before and at the deadline, backwards clock reading.
-- `ActiveSessionTest` (3).
-- `InMemoryFocusSessionRepositoryTest` (18): one session at a time (running and paused), ids, cancel gives no completion, pause and resume, completion exactly once under repeated and concurrent calls (8 threads), pause, cancel and start after the deadline.
-- `FocusViewModelTest` (17, live collector on `UnconfinedTestDispatcher`): initial state, start, pause, resume, cancel, tick-driven remaining, no tick-by-tick counting, completion at expiry after advancing virtual time, no duplicate completion, foreground reconcile after a long gap, start after completion, recreation of the screen and of the ViewModel.
-- The previous 16 tests were updated where the contract grew (the session type and the ViewModel state).
+Coverage of the earlier verified commit (counts from CI run 47674951887):
+
+- `FocusRulesTest` (13), `ActiveSessionTest` (3), `InMemoryFocusSessionRepositoryTest` (18), `FocusViewModelTest` (17).
+
+Tests added or rewritten in the fix round (not yet run, so no counts are claimed):
+
+- `FocusRulesTest` (N03): `pauseJustBeforeTheDeadlineIsAllowed`, `pauseAtTheDeadlineIsRefusedSoTheSessionCanBeCompleted`, `pauseAfterTheDeadlineIsRefused`, `resumeOfAPausedSessionWithTimeLeftIsAllowedAtAnyLaterReading`, `resumeOfAPausedSessionWithNoTimeLeftIsRefused`, `resumeAtTheDeadlineOfARunningSessionIsRefused`.
+- `InMemoryFocusSessionRepositoryTest` was rewritten for the new contract. New tests by finding:
+  - B03: `aStalePauseCannotPauseTheNextSession`, `aStaleResumeCannotResumeTheNextSession`, `aStaleCancelCannotCancelTheNextSession`, `anIdThatNeverExistedChangesNothing`, `aStaleCancelOfACancelledSessionCannotCancelTheNextOne`, plus result values for cancel, pause and resume.
+  - B02 (repository side): `aNewCompletionIsUnacknowledged`, `acknowledgingACompletionClearsItAndIsRepeatable`, `acknowledgingAnUnknownOrActiveIdChangesNothing`, `startingASessionAcknowledgesEarlierCompletions`, `cancellingAcknowledgesEarlierCompletionsAndAddsNone`, `cancelAfterExpiryLeavesTheNewCompletionUnacknowledged`.
+  - N02: `noCollectorSeesTheSessionClearedWithoutItsCompletion`, `noCollectorSeesTheOldSessionClearedBeforeTheNewOneStarts`.
+  - N03, N04: `pauseAtTheDeadlineCompletesInsteadOfPausing`, `resumeAtTheDeadlineOfARunningSessionCompletesIt`, `resumeAfterTheDeadlineOfARunningSessionCompletesItOnce`, `resumeAfterALongPauseStartsCountingFromTheResume`, `multiplePauseAndResumeCyclesCountOnlyRunningTime`, `simultaneousStartsCreateExactlyOneSession`, `startRacingCompletionRecordsTheOldSessionOnceAndStartsOneNew`, `pauseRacingCompletionNeverPausesAnExpiredSession`, `cancelRacingCompletionKeepsTheCompletion`, and the earlier concurrent completion test. The concurrency tests use bounded waits (5 seconds) and shut the executor down in `finally`.
+- `FocusViewModelTest` was rewritten (fake repository follows the new contract). New tests by finding:
+  - B01: `tappingCancelOpensTheConfirmationAndChangesNothingElse`, `dismissingTheConfirmationKeepsTheSession`, `confirmingTheCancelClearsTheSessionWithNoCompletionRecord`, `confirmingAfterTheSessionExpiredKeepsExactlyOneCompletionAndNoCancellation`, `theConfirmationClosesWhenTheSessionExpiresWhileItIsOpen`, `theConfirmationSurvivesANewCollectorOnTheSameViewModel`, `anOldConfirmationCannotCancelALaterSession`.
+  - B02: `aRecreatedViewModelDoesNotReplayACompletionThatWasAlreadySuperseded` (complete A, start B, cancel B, Idle, new ViewModel on the same repository is Idle), `aRecreatedViewModelStillShowsACompletionThatWasNotAcknowledged`, `cancellingTheNextSessionDoesNotShowTheOldCompletionAgain`.
+  - B03: `aStalePauseForTheFirstSessionDoesNotPauseTheSecond`, `aStaleResumeForTheFirstSessionDoesNotResumeTheSecond`, `aStaleCancelForTheFirstSessionDoesNotCancelTheSecond`.
+  - B04: `aRunningSessionIsCorrectAfterAllCollectorsStoppedBeyondTheTimeout`, `anExpiredSessionIsCompletedOnceAfterResubscribingAndForegrounding`, `aPausedSessionAccumulatesNoTimeWhileCollectorsAreStopped`, `foregroundingAfterALongGapWithNoCollectorsCompletesTheSession` (replaces the earlier test of a similar name), `aRecreatedViewModelOnTheSameRepositoryShowsTheRunningSession`, `aNewCollectorOnTheSameViewModelSeesTheRunningSession` (the earlier "survives the screen being recreated" test, renamed because it only adds a collector).
+  - N01: `selectingAPresetAfterCompletionAcknowledgesItAndShowsTheSelectedDuration`, `dismissingTheCompletionReturnsToIdle`.
+  - N06: `foregroundingRefreshesTheRemainingTimeWithoutWaitingForATick`.
+
+How the lifecycle tests work, and what they do not show:
+
+- "Recreation" is a ViewModel cleared through `ViewModelStore.clear()` and a new ViewModel created over the same repository instance. It models a screen that is closed and reopened while the process lives. It is not a real configuration change, and no Activity is involved.
+- "Collectors stopped" means every collector job is cancelled and virtual time moves beyond the 5 second `WhileSubscribed` timeout, so the upstream flow and the ticker are cancelled. The tests check that the fake clock read count does not grow afterwards, then advance the fake clock and resubscribe.
+- Process death is not covered, because storage is in memory. A killed process loses the session.
+- Not covered: the Compose screen, the dialog and rotation on a device. Instrumented rotation and dialog tests are added once the emulator job from the scaffold branch is merged into this branch.
 
 ## Review findings
 
@@ -78,8 +122,8 @@ From the second architect check, details in the evidence files `architect-pre.md
 - Fixed: the Completed state was never shown because the new session acknowledged its own id (two ViewModel tests would have failed).
 - Fixed: `NanoTimeClock` stops in deep sleep on Android, so the app now binds `ElapsedRealtimeClock`.
 - Fixed: explicit type arguments on `flatMapLatest` and `flow` to avoid an inference error.
-- Not fixed: a recreated ViewModel can show an old completion again (see limitations).
-- Listed, not added: concurrent start test, resume after the deadline, `WhileSubscribed` restart test, ticker stops while paused test, TimerRing and instrumented tests.
+- Was open after the first round, fixed in the fix round: a recreated ViewModel could show an old completion again.
+- Was listed after the first round, added in the fix round: concurrent start test, resume after the deadline, `WhileSubscribed` restart test. Still not added: TimerRing and instrumented tests.
 - Compile risk, now resolved: the `hiltViewModel` import and Hilt with an internal primary and a public `@Inject` secondary constructor were left for CI. They compiled and the tests passed in the CI run.
 
 ## Manual interventions
@@ -90,18 +134,18 @@ From the second architect check, details in the evidence files `architect-pre.md
 
 - In-memory only: sessions and completions are lost when the process ends (Room is PR 03).
 - No notification, alarm or foreground service. Completion is reconciled when the app returns to the foreground or reopens, so a session that ends in the background shows as complete only then.
-- The completed message can reappear after the ViewModel is recreated while the process is alive.
 - The first frame after recreation can show Idle before the first real state.
-- No device run, no Compose or instrumented tests.
+- No device run, no Compose or instrumented tests. The cancel dialog and the landscape layout have not been seen on a screen.
+- The cancel dialog state and the selected length live in the ViewModel, so they survive rotation but not process death.
 - `MINUTES_1` remains a production preset.
 
 ## Verdict per acceptance criterion
 
 | Criterion | Verdict |
 |---|---|
-| Start, pause, resume and cancel operate correctly | PASS in CI (unit tests, 53 passed) |
-| Only one session can run at a time | PASS in CI (repository and ViewModel tests) |
-| Completion happens once, duplicate events create no duplicate | PASS in CI (repository tests including concurrent calls, and ViewModel tests) |
-| Rotation preserves session state | Covered by ViewModel and repository tests only (recreation of the screen and of the ViewModel, passed in CI). NOT RUN on a device. |
-| Fake-clock tests cover every state transition | PASS in CI (`FocusRulesTest` and the repository and ViewModel tests, all with fake clocks) |
+| Start, pause, resume and cancel operate correctly | PASS in CI for `1b23104` (unit tests, 53 passed). Fix round: pending next CI run |
+| Only one session can run at a time | PASS in CI for `1b23104` (repository and ViewModel tests). Fix round: pending next CI run |
+| Completion happens once, duplicate events create no duplicate | PASS in CI for `1b23104` (repository tests including concurrent calls, and ViewModel tests). Fix round: pending next CI run |
+| Rotation preserves session state | Covered by ViewModel and repository tests only (a new collector on the same ViewModel, and a ViewModel recreated over the same repository). Fix round pending next CI run. NOT RUN on a device, and process death is not covered |
+| Fake-clock tests cover the state transitions listed in the test sections (start, pause, resume, cancel, expiry completion, start after expiry, stale-id mutations, acknowledgement, collector stop and resubscribe) | Pending next CI run for the fix round. Not every combination is tested: for example pause or resume while the clock goes backwards at repository level, and the Compose layer, have no tests |
 | Module rules unchanged | PASS by reading (no build file changed, no new project dependency) |

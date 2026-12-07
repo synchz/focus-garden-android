@@ -1,19 +1,26 @@
 package org.synchz.focusgarden.feature.focus
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,61 +28,107 @@ import org.synchz.focusgarden.core.domain.ActiveSession
 import org.synchz.focusgarden.core.domain.Clock
 import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.SessionMutationResult
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FocusViewModelTest {
 
     private class FakeClock(var now: Long = 0L) : Clock {
-        override fun elapsedRealtimeMillis(): Long = now
+        /** How many times the clock was read. Used to show that nothing ticks while unsubscribed. */
+        var reads = 0
+            private set
+
+        override fun elapsedRealtimeMillis(): Long {
+            reads++
+            return now
+        }
     }
 
     /** Follows the repository contract, using the domain rules and the shared fake clock. */
     private class FakeFocusSessionRepository(private val clock: Clock) : FocusSessionRepository {
-        private val active = MutableStateFlow<ActiveSession?>(null)
-        private val completed = MutableStateFlow<List<CompletedSession>>(emptyList())
+        private val snapshot = MutableStateFlow(FocusRepositoryState())
+        override val state: StateFlow<FocusRepositoryState> = snapshot
         var createdCount = 0
             private set
         var completionCount = 0
             private set
-
-        override val activeSession: Flow<ActiveSession?> = active
-        override val completedSessions: Flow<List<CompletedSession>> = completed
+        var cancelCount = 0
+            private set
 
         override suspend fun startSession(preset: FocusPreset): ActiveSession {
-            completeIfExpired()
-            active.value?.let { return it }
+            reconcile()
+            snapshot.value.activeSession?.let { return it }
             createdCount++
-            return FocusRules.start(createdCount.toLong(), preset, clock.elapsedRealtimeMillis())
-                .also { active.value = it }
+            val started = FocusRules.start(createdCount.toLong(), preset, clock.elapsedRealtimeMillis())
+            snapshot.value = snapshot.value.copy(
+                activeSession = started,
+                lastAcknowledgedCompletionId = latestCompletionId(),
+            )
+            return started
         }
 
-        override suspend fun pauseSession() {
-            if (completeIfExpired() != null) return
-            val s = active.value ?: return
-            FocusRules.pause(s, clock.elapsedRealtimeMillis())?.let { active.value = it }
+        override suspend fun pauseSession(expectedSessionId: Long): SessionMutationResult =
+            mutate(expectedSessionId) { s, now -> FocusRules.pause(s, now) }
+
+        override suspend fun resumeSession(expectedSessionId: Long): SessionMutationResult =
+            mutate(expectedSessionId) { s, now -> FocusRules.resume(s, now) }
+
+        override suspend fun cancelActiveSession(expectedSessionId: Long): SessionMutationResult {
+            val record = reconcile()
+            if (record?.id == expectedSessionId) return SessionMutationResult.COMPLETED
+            if (snapshot.value.activeSession?.id != expectedSessionId) {
+                return SessionMutationResult.STALE_SESSION
+            }
+            cancelCount++
+            snapshot.value = snapshot.value.copy(
+                activeSession = null,
+                lastAcknowledgedCompletionId = latestCompletionId(),
+            )
+            return SessionMutationResult.APPLIED
         }
 
-        override suspend fun resumeSession() {
-            if (completeIfExpired() != null) return
-            val s = active.value ?: return
-            FocusRules.resume(s, clock.elapsedRealtimeMillis())?.let { active.value = it }
+        override suspend fun acknowledgeCompletion(sessionId: Long) {
+            val current = snapshot.value
+            if (current.completedSessions.none { it.id == sessionId }) return
+            snapshot.value = current.copy(
+                lastAcknowledgedCompletionId = maxOf(current.lastAcknowledgedCompletionId, sessionId),
+            )
         }
 
-        override suspend fun cancelActiveSession() {
-            if (completeIfExpired() != null) return
-            active.value = null
+        override suspend fun completeIfExpired(): CompletedSession? = reconcile()
+
+        private fun mutate(
+            expectedId: Long,
+            transition: (ActiveSession, Long) -> ActiveSession?,
+        ): SessionMutationResult {
+            val record = reconcile()
+            if (record?.id == expectedId) return SessionMutationResult.COMPLETED
+            val session = snapshot.value.activeSession
+            if (session == null || session.id != expectedId) return SessionMutationResult.STALE_SESSION
+            val next = transition(session, clock.elapsedRealtimeMillis())
+                ?: return SessionMutationResult.REJECTED
+            snapshot.value = snapshot.value.copy(activeSession = next)
+            return SessionMutationResult.APPLIED
         }
 
-        override suspend fun completeIfExpired(): CompletedSession? {
-            val s = active.value ?: return null
+        private fun reconcile(): CompletedSession? {
+            val s = snapshot.value.activeSession ?: return null
             val record = FocusRules.complete(s, clock.elapsedRealtimeMillis()) ?: return null
-            active.value = null
-            completed.value = completed.value + record
+            snapshot.value = snapshot.value.copy(
+                activeSession = null,
+                completedSessions = snapshot.value.completedSessions + record,
+            )
             completionCount++
             return record
         }
+
+        private fun latestCompletionId(): Long = maxOf(
+            snapshot.value.lastAcknowledgedCompletionId,
+            snapshot.value.completedSessions.lastOrNull()?.id ?: 0L,
+        )
     }
 
     private val minute = 60_000L
@@ -93,16 +146,40 @@ class FocusViewModelTest {
     }
 
     /**
-     * Creates the ViewModel and keeps its state flow subscribed for the duration of the test.
-     * The state uses WhileSubscribed, so without a collector its value stays at the initial state.
-     * The collector runs on an unconfined dispatcher so it is active before the first assertion.
+     * Creates a ViewModel in [store], the way a screen does. Clearing the store clears the
+     * ViewModel, which is what happens when a screen is closed for good.
      */
-    private fun TestScope.createViewModel(): FocusViewModel {
-        val viewModel = FocusViewModel(repository, clock, tickIntervalMillis = 1_000L)
+    private fun newViewModel(store: ViewModelStore = ViewModelStore()): FocusViewModel {
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                FocusViewModel(repository, clock, tickIntervalMillis = 1_000L) as T
+        }
+        return ViewModelProvider(store, factory).get(FocusViewModel::class.java)
+    }
+
+    /**
+     * Subscribes to the state flow until the returned job is cancelled. The state uses
+     * WhileSubscribed, so without a collector its value stays stale. The collector runs on an
+     * unconfined dispatcher so it is active before the first assertion.
+     */
+    private fun TestScope.startCollecting(viewModel: FocusViewModel): Job =
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
         }
-        return viewModel
+
+    /** Creates the ViewModel and keeps its state flow subscribed for the rest of the test. */
+    private fun TestScope.createViewModel(): FocusViewModel =
+        newViewModel().also { startCollecting(it) }
+
+    /**
+     * Stops the collector and lets virtual time pass beyond the 5 second WhileSubscribed timeout,
+     * so the upstream flow and the ticker are really cancelled.
+     */
+    private fun TestScope.unsubscribe(collector: Job) {
+        collector.cancel()
+        advanceTimeBy(6_000L)
+        runCurrent()
     }
 
     /** Moves both the fake clock and virtual time, as real time would. */
@@ -110,6 +187,10 @@ class FocusViewModelTest {
         clock.now += millis
         advanceTimeBy(millis)
     }
+
+    private fun FocusViewModel.tapPause() = onPauseClicked(uiState.value.sessionId!!)
+    private fun FocusViewModel.tapResume() = onResumeClicked(uiState.value.sessionId!!)
+    private fun FocusViewModel.tapCancel() = onCancelClicked(uiState.value.sessionId!!)
 
     @Test
     fun initialStateIsIdleWithTwentyFiveMinutesSelected() = runTest {
@@ -121,6 +202,7 @@ class FocusViewModelTest {
         assertEquals(25 * minute, state.remainingMillis)
         assertTrue(state.canStart)
         assertFalse(state.canPause || state.canResume || state.canCancel)
+        assertNull(state.pendingCancelSessionId)
     }
 
     @Test
@@ -144,6 +226,7 @@ class FocusViewModelTest {
         assertEquals(FocusStatus.RUNNING, state.status)
         assertEquals(FocusPreset.MINUTES_15, state.selectedPreset)
         assertEquals(15 * minute, state.remainingMillis)
+        assertEquals(1L, state.sessionId)
         assertTrue(state.canPause && state.canCancel)
         assertFalse(state.canStart || state.canResume)
     }
@@ -187,7 +270,7 @@ class FocusViewModelTest {
         viewModel.onStartClicked()
         passTime(5_000L)
 
-        viewModel.onPauseClicked()
+        viewModel.tapPause()
         val frozen = viewModel.uiState.value.remainingMillis
         passTime(60_000L)
 
@@ -204,29 +287,15 @@ class FocusViewModelTest {
         val viewModel = createViewModel()
         viewModel.onStartClicked()
         passTime(5_000L)
-        viewModel.onPauseClicked()
+        viewModel.tapPause()
         passTime(60_000L)
 
-        viewModel.onResumeClicked()
+        viewModel.tapResume()
         passTime(2_000L)
 
         val state = viewModel.uiState.value
         assertEquals(FocusStatus.RUNNING, state.status)
         assertEquals(25 * minute - 7_000L, state.remainingMillis)
-    }
-
-    @Test
-    fun cancellingReturnsToIdleWithNoCompletion() = runTest {
-        val viewModel = createViewModel()
-        viewModel.onStartClicked()
-        passTime(5_000L)
-
-        viewModel.onCancelClicked()
-
-        val state = viewModel.uiState.value
-        assertEquals(FocusStatus.IDLE, state.status)
-        assertTrue(state.canStart)
-        assertEquals(0, repository.completionCount)
     }
 
     @Test
@@ -261,20 +330,6 @@ class FocusViewModelTest {
     }
 
     @Test
-    fun foregroundingAfterALongGapCompletesTheSession() = runTest {
-        val viewModel = createViewModel()
-        viewModel.onPresetSelected(FocusPreset.MINUTES_15)
-        viewModel.onStartClicked()
-        // The app was in the background: the clock moved but no tick ran.
-        clock.now += 3 * 60 * minute
-
-        viewModel.onForegrounded()
-
-        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
-        assertEquals(1, repository.completionCount)
-    }
-
-    @Test
     fun foregroundingBeforeExpiryChangesNothing() = runTest {
         val viewModel = createViewModel()
         viewModel.onStartClicked()
@@ -284,6 +339,20 @@ class FocusViewModelTest {
 
         assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
         assertEquals(0, repository.completionCount)
+    }
+
+    @Test
+    fun foregroundingRefreshesTheRemainingTimeWithoutWaitingForATick() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        // Time passes on the clock but no tick has fired yet.
+        clock.now += 10_000L
+        assertEquals(25 * minute, viewModel.uiState.value.remainingMillis)
+
+        viewModel.onForegrounded()
+
+        assertEquals(25 * minute - 10_000L, viewModel.uiState.value.remainingMillis)
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
     }
 
     @Test
@@ -301,25 +370,12 @@ class FocusViewModelTest {
     }
 
     @Test
-    fun cancellingTheNextSessionDoesNotShowTheOldCompletionAgain() = runTest {
-        val viewModel = createViewModel()
-        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
-        viewModel.onStartClicked()
-        passTime(61_000L)
-        viewModel.onStartClicked()
-
-        viewModel.onCancelClicked()
-
-        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
-    }
-
-    @Test
-    fun sessionStateSurvivesTheScreenBeingRecreated() = runTest {
+    fun aNewCollectorOnTheSameViewModelSeesTheRunningSession() = runTest {
         val viewModel = createViewModel()
         viewModel.onStartClicked()
         passTime(5_000L)
 
-        // Rotation keeps the ViewModel and the repository, and a new collector subscribes.
+        // A configuration change keeps the ViewModel. Only the collector is replaced.
         var latest: FocusUiState? = null
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect { latest = it }
@@ -329,14 +385,388 @@ class FocusViewModelTest {
         assertEquals(25 * minute - 5_000L, latest?.remainingMillis)
     }
 
+    // B01: cancel confirmation.
+
     @Test
-    fun aNewViewModelOverTheSameRepositoryShowsTheRunningSession() = runTest {
-        createViewModel().onStartClicked()
+    fun tappingCancelOpensTheConfirmationAndChangesNothingElse() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+
+        viewModel.tapCancel()
+
+        val state = viewModel.uiState.value
+        assertEquals(1L, state.pendingCancelSessionId)
+        assertEquals(FocusStatus.RUNNING, state.status)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    @Test
+    fun dismissingTheConfirmationKeepsTheSession() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        passTime(5_000L)
+        viewModel.tapCancel()
+
+        viewModel.onCancelDismissed()
+
+        val state = viewModel.uiState.value
+        assertNull(state.pendingCancelSessionId)
+        assertEquals(FocusStatus.RUNNING, state.status)
+        assertEquals(25 * minute - 5_000L, state.remainingMillis)
+        assertEquals(0, repository.cancelCount)
+        assertEquals(0, repository.completionCount)
+    }
+
+    @Test
+    fun confirmingTheCancelClearsTheSessionWithNoCompletionRecord() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        passTime(5_000L)
+        viewModel.tapCancel()
+
+        viewModel.onCancelConfirmed()
+
+        val state = viewModel.uiState.value
+        assertEquals(FocusStatus.IDLE, state.status)
+        assertNull(state.pendingCancelSessionId)
+        assertTrue(state.canStart)
+        assertNull(repository.state.value.activeSession)
+        assertEquals(emptyList<CompletedSession>(), repository.state.value.completedSessions)
+        assertEquals(1, repository.cancelCount)
+        assertEquals(0, repository.completionCount)
+    }
+
+    @Test
+    fun confirmingAfterTheSessionExpiredKeepsExactlyOneCompletionAndNoCancellation() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        viewModel.tapCancel()
+        // The time runs out while the dialog is open and no tick has fired yet.
+        clock.now += 2 * minute
+
+        viewModel.onCancelConfirmed()
+
+        val state = viewModel.uiState.value
+        assertEquals(FocusStatus.COMPLETED, state.status)
+        assertNull(state.pendingCancelSessionId)
+        assertEquals(1, repository.completionCount)
+        assertEquals(1, repository.state.value.completedSessions.size)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    @Test
+    fun theConfirmationClosesWhenTheSessionExpiresWhileItIsOpen() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        viewModel.tapCancel()
+        assertNotNull(viewModel.uiState.value.pendingCancelSessionId)
+
+        passTime(61_000L)
+
+        val state = viewModel.uiState.value
+        assertEquals(FocusStatus.COMPLETED, state.status)
+        assertNull(state.pendingCancelSessionId)
+        viewModel.onCancelConfirmed()
+        assertEquals(1, repository.completionCount)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    @Test
+    fun theConfirmationSurvivesANewCollectorOnTheSameViewModel() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        viewModel.tapCancel()
+
+        var latest: FocusUiState? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { latest = it }
+        }
+
+        assertEquals(1L, latest?.pendingCancelSessionId)
+    }
+
+    @Test
+    fun anOldConfirmationCannotCancelALaterSession() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        viewModel.tapCancel()
+        passTime(61_000L)
+        // The second session is started behind the dialog's back, so the dialog target is old.
+        repository.startSession(FocusPreset.MINUTES_25)
+        assertEquals(2L, viewModel.uiState.value.sessionId)
+
+        viewModel.onCancelConfirmed()
+
+        assertEquals(2L, repository.state.value.activeSession?.id)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    // B02: completion acknowledgement lives in the repository.
+
+    @Test
+    fun cancellingTheNextSessionDoesNotShowTheOldCompletionAgain() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        passTime(61_000L)
+        viewModel.onStartClicked()
+
+        viewModel.tapCancel()
+        viewModel.onCancelConfirmed()
+
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun aRecreatedViewModelDoesNotReplayACompletionThatWasAlreadySuperseded() = runTest {
+        val store = ViewModelStore()
+        val first = newViewModel(store)
+        val collector = startCollecting(first)
+        first.onPresetSelected(FocusPreset.MINUTES_1)
+        first.onStartClicked()
+        passTime(61_000L)
+        assertEquals(FocusStatus.COMPLETED, first.uiState.value.status)
+        // Start B, cancel it before it expires, and see Idle.
+        first.onStartClicked()
+        passTime(10_000L)
+        first.tapCancel()
+        first.onCancelConfirmed()
+        assertEquals(FocusStatus.IDLE, first.uiState.value.status)
+
+        collector.cancel()
+        store.clear()
+        val recreated = newViewModel(ViewModelStore())
+        startCollecting(recreated)
+
+        assertEquals(FocusStatus.IDLE, recreated.uiState.value.status)
+        assertEquals(1, repository.completionCount)
+    }
+
+    @Test
+    fun aRecreatedViewModelStillShowsACompletionThatWasNotAcknowledged() = runTest {
+        val store = ViewModelStore()
+        val first = newViewModel(store)
+        val collector = startCollecting(first)
+        first.onPresetSelected(FocusPreset.MINUTES_1)
+        first.onStartClicked()
+        passTime(61_000L)
+        assertEquals(FocusStatus.COMPLETED, first.uiState.value.status)
+
+        collector.cancel()
+        store.clear()
+        val recreated = newViewModel(ViewModelStore())
+        val recreatedCollector = startCollecting(recreated)
+
+        assertEquals(FocusStatus.COMPLETED, recreated.uiState.value.status)
+
+        // Once it is dismissed it stays dismissed after another recreation.
+        recreated.onCompletionDismissed()
+        assertEquals(FocusStatus.IDLE, recreated.uiState.value.status)
+        recreatedCollector.cancel()
+        val third = newViewModel(ViewModelStore())
+        startCollecting(third)
+        assertEquals(FocusStatus.IDLE, third.uiState.value.status)
+        assertEquals(1, repository.completionCount)
+    }
+
+    // N01: choosing a different length after a completion.
+
+    @Test
+    fun selectingAPresetAfterCompletionAcknowledgesItAndShowsTheSelectedDuration() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        passTime(61_000L)
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+
+        viewModel.onPresetSelected(FocusPreset.MINUTES_50)
+
+        val state = viewModel.uiState.value
+        assertEquals(FocusStatus.IDLE, state.status)
+        assertEquals(FocusPreset.MINUTES_50, state.selectedPreset)
+        assertEquals(50 * minute, state.remainingMillis)
+        assertNull(repository.state.value.unacknowledgedCompletion)
+    }
+
+    @Test
+    fun dismissingTheCompletionReturnsToIdle() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        passTime(61_000L)
+
+        viewModel.onCompletionDismissed()
+
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertEquals(FocusPreset.MINUTES_1, viewModel.uiState.value.selectedPreset)
+    }
+
+    // B03: a tap meant for session A must not change session B.
+
+    private fun TestScope.completeFirstAndStartSecond(viewModel: FocusViewModel) {
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        passTime(61_000L)
+        viewModel.onPresetSelected(FocusPreset.MINUTES_25)
+        viewModel.onStartClicked()
+    }
+
+    @Test
+    fun aStalePauseForTheFirstSessionDoesNotPauseTheSecond() = runTest {
+        val viewModel = createViewModel()
+        completeFirstAndStartSecond(viewModel)
+
+        viewModel.onPauseClicked(1L)
+
+        assertEquals(2L, viewModel.uiState.value.sessionId)
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun aStaleResumeForTheFirstSessionDoesNotResumeTheSecond() = runTest {
+        val viewModel = createViewModel()
+        completeFirstAndStartSecond(viewModel)
+        viewModel.tapPause()
+
+        viewModel.onResumeClicked(1L)
+
+        assertEquals(FocusStatus.PAUSED, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun aStaleCancelForTheFirstSessionDoesNotCancelTheSecond() = runTest {
+        val viewModel = createViewModel()
+        completeFirstAndStartSecond(viewModel)
+
+        viewModel.onCancelClicked(1L)
+        // The dialog is about session 1, which is not the active session, so it is not shown.
+        assertNull(viewModel.uiState.value.pendingCancelSessionId)
+        viewModel.onCancelConfirmed()
+
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+        assertEquals(2L, viewModel.uiState.value.sessionId)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    // B04: lifecycle. The collector goes away, the timeout passes, the upstream and ticker stop.
+
+    @Test
+    fun aRunningSessionIsCorrectAfterAllCollectorsStoppedBeyondTheTimeout() = runTest {
+        val viewModel = newViewModel()
+        val collector = startCollecting(viewModel)
+        viewModel.onStartClicked()
+        val readsBeforeTicks = clock.reads
+        passTime(3_000L)
+        assertTrue("the ticker reads the clock while subscribed", clock.reads > readsBeforeTicks)
+
+        unsubscribe(collector)
+        val readsWhenStopped = clock.reads
+        clock.now += 10 * minute
+        advanceTimeBy(10 * minute)
+        runCurrent()
+
+        assertEquals("no ticker while unsubscribed", readsWhenStopped, clock.reads)
+        assertEquals(0, repository.completionCount)
+        startCollecting(viewModel)
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+        assertEquals(25 * minute - clock.now, viewModel.uiState.value.remainingMillis)
+    }
+
+    @Test
+    fun anExpiredSessionIsCompletedOnceAfterResubscribingAndForegrounding() = runTest {
+        val viewModel = newViewModel()
+        val collector = startCollecting(viewModel)
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onStartClicked()
+        passTime(1_000L)
+
+        unsubscribe(collector)
+        val readsWhenStopped = clock.reads
+        clock.now += 5 * minute
+        advanceTimeBy(5 * minute)
+        runCurrent()
+
+        // Nothing ticked, so the expiry is not noticed while unsubscribed.
+        assertEquals("no ticker while unsubscribed", readsWhenStopped, clock.reads)
+        assertEquals(0, repository.completionCount)
+        assertNotNull(repository.state.value.activeSession)
+
+        startCollecting(viewModel)
+        runCurrent()
+        viewModel.onForegrounded()
+        viewModel.onForegrounded()
+        runCurrent()
+
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+        assertEquals(1, repository.completionCount)
+        assertEquals(1, repository.state.value.completedSessions.size)
+    }
+
+    @Test
+    fun aPausedSessionAccumulatesNoTimeWhileCollectorsAreStopped() = runTest {
+        val viewModel = newViewModel()
+        val collector = startCollecting(viewModel)
+        viewModel.onStartClicked()
+        passTime(5_000L)
+        viewModel.tapPause()
+
+        unsubscribe(collector)
+        val readsWhenStopped = clock.reads
+        clock.now += 120 * minute
+        advanceTimeBy(120 * minute)
+        runCurrent()
+
+        assertEquals("no ticker while unsubscribed", readsWhenStopped, clock.reads)
+        startCollecting(viewModel)
+        runCurrent()
+        assertEquals(FocusStatus.PAUSED, viewModel.uiState.value.status)
+        assertEquals(25 * minute - 5_000L, viewModel.uiState.value.remainingMillis)
+        assertEquals(0, repository.completionCount)
+
+        viewModel.tapResume()
+        passTime(2_000L)
+        assertEquals(25 * minute - 7_000L, viewModel.uiState.value.remainingMillis)
+    }
+
+    @Test
+    fun foregroundingAfterALongGapWithNoCollectorsCompletesTheSession() = runTest {
+        val viewModel = newViewModel()
+        val collector = startCollecting(viewModel)
+        viewModel.onPresetSelected(FocusPreset.MINUTES_15)
+        viewModel.onStartClicked()
+        unsubscribe(collector)
+        // The app was in the background: the clock moved and nothing was collecting or ticking.
+        clock.now += 3 * 60 * minute
+        advanceTimeBy(3 * 60 * minute)
+
+        viewModel.onForegrounded()
+        runCurrent()
+
+        assertEquals(1, repository.completionCount)
+        startCollecting(viewModel)
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+        assertEquals(1, repository.completionCount)
+    }
+
+    @Test
+    fun aRecreatedViewModelOnTheSameRepositoryShowsTheRunningSession() = runTest {
+        val store = ViewModelStore()
+        val first = newViewModel(store)
+        val collector = startCollecting(first)
+        first.onStartClicked()
         passTime(5_000L)
 
-        val second = createViewModel()
+        // The screen is destroyed for good: its ViewModel is cleared. The repository stays.
+        collector.cancel()
+        store.clear()
+        val second = newViewModel(ViewModelStore())
+        startCollecting(second)
 
         assertEquals(FocusStatus.RUNNING, second.uiState.value.status)
         assertEquals(25 * minute - 5_000L, second.uiState.value.remainingMillis)
+        assertEquals(1, repository.createdCount)
     }
 }
