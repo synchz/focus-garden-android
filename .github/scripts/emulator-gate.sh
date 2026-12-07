@@ -30,6 +30,7 @@ run_stage() {
 run_stage launch-smoke bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk "$EV/launch"
 run_stage pm-clear adb shell pm clear "$PACKAGE"
 run_stage instrumented ./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
+run_stage reinstall adb install -r app/build/outputs/apk/debug/app-debug.apk
 run_stage flow bash .github/scripts/emulator-gate-flow.sh "$EV/flow"
 
 python3 - <<'PY'
@@ -55,7 +56,7 @@ open("gate-evidence/test-counts.txt", "w").write("\n".join(lines) + "\n")
 PY
 
 status=0
-for k in launch-smoke pm-clear instrumented flow; do
+for k in launch-smoke pm-clear instrumented reinstall flow; do
   [ "${RC[$k]:-1}" -eq 0 ] || status=1
 done
 flow_line="$(tail -n 1 "$EV/flow/steps.log" 2>/dev/null || echo 'flow log missing')"
@@ -66,7 +67,7 @@ flow_line="$(tail -n 1 "$EV/flow/steps.log" 2>/dev/null || echo 'flow log missin
   echo
   cat "$EV/test-counts.txt"
   echo
-  for k in launch-smoke pm-clear instrumented flow; do echo "$k exit code: ${RC[$k]:-not run}"; done
+  for k in launch-smoke pm-clear instrumented reinstall flow; do echo "$k exit code: ${RC[$k]:-not run}"; done
   echo "flow: $flow_line"
   echo '```'
 } | tee "$EV/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

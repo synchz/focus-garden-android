@@ -204,7 +204,7 @@ kill_in_background() {
   fi
 }
 
-adb logcat -c
+adb logcat -c || echo "warning: could not clear logcat"
 adb shell pm clear "$PACKAGE" >/dev/null || true
 
 # Stage a
