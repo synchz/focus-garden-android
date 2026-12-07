@@ -171,11 +171,12 @@ launch() {
     || fail "am start did not report Status: ok"
 }
 
-# Asserts that no session is active: Start shown, and no status, remaining, pause, resume or cancel.
+# Asserts that no session is active: Start shown, and no status, pause, resume or cancel. The remaining time
+# (focus_remaining) is not checked: the idle screen shows the preset length there.
 assert_idle() {
   local dump="$1" rid
   has_node "$dump" "$TAG_START" || fail "Start control ($TAG_START) not shown: a session may still be active"
-  for rid in "$TAG_STATUS" "$TAG_REMAINING" "$TAG_PAUSE" "$TAG_RESUME" "$TAG_CANCEL"; do
+  for rid in "$TAG_STATUS" "$TAG_PAUSE" "$TAG_RESUME" "$TAG_CANCEL"; do
     if has_node "$dump" "$rid"; then fail "$rid is shown, but no session should be active"; fi
   done
 }
