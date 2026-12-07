@@ -22,8 +22,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -68,6 +71,7 @@ fun FocusRoute(
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
  * sits on the left and the presets and controls on the right. Both arrangements scroll.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FocusScreen(
     state: FocusUiState,
@@ -175,7 +179,10 @@ fun FocusScreen(
     }
 
     if (state.pendingCancelSessionId != null) {
+        // The dialog is its own window, so the resource id mapping set on the activity root does
+        // not reach it. Set it again on the dialog surface, an ancestor of both buttons.
         AlertDialog(
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             onDismissRequest = onCancelDismissed,
             title = { Text(stringResource(R.string.focus_cancel_dialog_title)) },
             text = { Text(stringResource(R.string.focus_cancel_dialog_message)) },

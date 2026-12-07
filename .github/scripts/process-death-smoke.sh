@@ -6,8 +6,9 @@
 # the app again and fails unless the session was restored (status text and a cancel control are
 # present). Then cancels the session through the UI so the device is left idle.
 #
-# Controls are found with `uiautomator dump`. The app sets testTagsAsResourceId on the Compose root,
-# so each test tag shows up as a resource-id. Taps use the centre of the node bounds.
+# Controls are found with `uiautomator dump`. The app sets testTagsAsResourceId on the Compose root
+# and on the cancel dialog (its own window), so each test tag shows up as a resource-id. Taps use the
+# centre of the node bounds.
 # Evidence (UI dumps, screenshots, logcat, a step log) is written to the output directory.
 set -euo pipefail
 
@@ -113,26 +114,38 @@ pid_before="$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)"
 log "pid before kill: ${pid_before:-none}"
 [ -n "$pid_before" ] || fail "process not running before kill"
 
-adb shell am kill "$PACKAGE" || true
-killed=false
-for attempt in 1 2 3 4 5; do
-  sleep 1
-  if [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)" ]; then
-    killed=true
-    break
-  fi
-done
-if [ "$killed" = true ]; then
-  log "process ended after 'am kill' (process death while in the background)"
+# Kill the process the way the low memory killer would: SIGKILL to the app process while it is in
+# the background. run-as works because the debug APK is debuggable. Fall back to 'am kill', then
+# to 'am force-stop', and log which one ended the process.
+process_gone() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    sleep 1
+    if [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)" ]; then return 0; fi
+  done
+  return 1
+}
+
+kill_method=""
+adb shell run-as "$PACKAGE" kill -9 "$pid_before" || log "NOTE: 'run-as kill -9' failed"
+if process_gone; then
+  kill_method="run-as kill -9 (SIGKILL while in the background)"
 else
-  log "NOTE: 'am kill' left the process running after 5 checks; falling back to 'am force-stop'"
-  adb shell am force-stop "$PACKAGE"
-  sleep 1
-  if [ -n "$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)" ]; then
-    fail "process still running after force-stop"
+  log "NOTE: process still running after 'run-as kill -9'; trying 'am kill'"
+  adb shell am kill "$PACKAGE" || true
+  if process_gone; then
+    kill_method="am kill (fallback)"
+  else
+    log "NOTE: process still running after 'am kill'; trying 'am force-stop'"
+    adb shell am force-stop "$PACKAGE"
+    sleep 1
+    kill_method="am force-stop (last resort, not a background kill)"
   fi
-  log "process ended after 'am force-stop' (the fallback, not the background kill)"
 fi
+if [ -n "$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)" ]; then
+  fail "process still running after the kill attempts"
+fi
+log "process ended by: $kill_method"
 
 log "step 4: relaunch and check the session was restored"
 adb shell am start -W -n "$ACTIVITY" | tr -d '\r' | tee -a "$LOG"
