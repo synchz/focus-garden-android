@@ -1,7 +1,7 @@
 # FG-03: Room persistence and process death recovery
 
 Date: 2026-12-07
-App commit: CI results below are for `d518504` (run 2) and `fad83c2` (run 1) on `feature/fg-03-room-persistence`, created from `beta`. The committed schema file, the stricter CI schema step and this record update are a later change that has not run in CI yet
+App commit: CI results below are for `4ecec68` (run 3), `d518504` (run 2) and `fad83c2` (run 1) on `feature/fg-03-room-persistence`, created from `beta`. The commit that adds the run 3 results to this record changes documentation only, so no CI result is claimed for it beyond the run 3 results at `4ecec68`
 Toolkit commit: 527d975bc0565fdd946471d99635b95b1227117a
 Claude Code version: 2.1.332
 Claude model: claude-sonnet-5-5
@@ -43,6 +43,27 @@ Local Gradle: not run. Reason: this machine is shared and builds are not allowed
 |---|---|---|---|
 | 1: 47774481789 | `fad83c2` | Failure | Job `build`: success. Job `emulator-launch`: failure in `process-death-smoke.sh` step 5. uiautomator could not see the confirm tag because the dialog is a separate window. Also `am kill` did not end the process, so the script fell back to force-stop. |
 | 2: 47775578961 | `d518504` | Success | Fix for run 1: `testTagsAsResourceId` on the dialog surface, and the process is killed with `run-as kill -9` while the app is in the background. Details below. |
+| 3: 47776772109 | `4ecec68` | Success | Committed Room schema and the strict schema step. Both jobs passed, including the schema check, which ran for the first time. Details below. |
+
+### Run 3 results
+
+Run 47776772109 at `4ecec68`, conclusion success.
+
+Job `build` (id 146485804221). Build job APK sha256: `88ee944f881c25a37395ca130de3d290fccd0681da48290236e35d35f2aa9404`.
+
+Job `emulator-launch` (id 146485803746). Emulator job APK sha256: `b28f27871c2441ad5e685e1decf1d8a5b70f15975f405f73f512eb0439ee8f0c`. The two APK checksums differ because the two jobs build separately.
+
+| Check | Command | Result |
+|---|---|---|
+| Room schema export committed (CI, job `build`) | CI step "Check exported Room schema is committed" (strict mode, fails on a missing or changed schema) | Passed. The step printed "Exported Room schema matches the committed files." |
+| JVM unit tests (CI, job `build`) | `./gradlew :core:domain:test testDebugUnitTest` | Passed: 109 of 109 |
+| Lint (CI, job `build`) | `./gradlew lintDebug` | Passed |
+| Debug build (CI, job `build`) | `./gradlew :app:assembleDebug` | Passed |
+| Launch smoke (CI, job `emulator-launch`) | `.github/scripts/launch-smoke.sh` | Passed |
+| Process death smoke (CI, job `emulator-launch`) | `.github/scripts/process-death-smoke.sh launch-evidence/process-death` | Passed. The script printed "Process death smoke check passed." |
+| Instrumented tests (CI, job `emulator-launch`) | `./gradlew --continue :app:connectedDebugAndroidTest` and `./gradlew --continue :core:data:connectedDebugAndroidTest` | Passed: 42 of 42 (39 in `:core:data`, 3 in `:app`) |
+
+The commit that adds this run 3 section to the record changes documentation only.
 
 ### Run 2 results
 
@@ -63,7 +84,7 @@ Job `emulator-launch` (id 146481942085): API 34 `google_apis` x86_64 emulator (A
 | App instrumented tests (CI, job `emulator-launch`) | `./gradlew --continue :app:connectedDebugAndroidTest` | Passed: 3 (LaunchSmokeTest, CancelConfirmationTest, RotationTest) |
 | Room instrumented tests (CI, job `emulator-launch`) | `./gradlew --continue :core:data:connectedDebugAndroidTest` | Passed: 39 (RoomFocusRepositoryTest 19, ProcessRestartTest 13, FocusDaoTest 6, MigrationTest 1) |
 | Instrumented total | both commands above | 42 of 42 passed |
-| Room schema export committed | CI step "Check exported Room schema is committed" | Not run as a failing check. In run 2 the step still only warned. The schema is committed in the later change, and the step now fails on a missing or changed schema. That check runs on the next CI run; no result is claimed for it |
+| Room schema export committed | CI step "Check exported Room schema is committed" | Run 2: not run as a failing check, the step still only warned. Run 3 (`4ecec68`): passed in strict mode, the step printed "Exported Room schema matches the committed files." |
 | Physical device | none | Not run. No physical device |
 
 Version checks done with HTTP requests on 2026-12-07 (read only): `maven-metadata.xml` for `androidx.room:room-runtime` lists 2.8.5 as `release`. The `.pom` files for `room-runtime`, `room-ktx`, `room-compiler`, `room-testing` and the plugin marker `androidx.room.gradle.plugin` at 2.8.5 return HTTP 200, as do `androidx.test:core` 1.7.0. Run 2 shows the build accepts Room 2.8.5 with Kotlin 2.2.21 and KSP 2.2.21-2.0.5.
@@ -85,7 +106,7 @@ Run 1 failed in the process death smoke script and was fixed in `d518504` (see r
 - The screen can flash Idle for a few milliseconds at start-up, before the stored session loads.
 - The reboot path is covered by unit tests and a simulated restart only. The real process kill is covered by the smoke script, which passed on an API 34 emulator in run 2 (SIGKILL while the app was in the background). No real reboot test exists.
 - No physical device run.
-- The schema is now committed, but the CI step that fails on a changed schema has not run yet. Only one schema version (1) exists, so the migration test cannot exercise a real migration.
+- The schema is committed and the strict CI step passed in run 3. That run only shows the schema matches; the step has not yet been seen failing on a changed schema. Only one schema version (1) exists, so the migration test cannot exercise a real migration.
 - Results are from one emulator image (API 34, `google_apis`, x86_64).
 
 ## Verdict
@@ -97,6 +118,6 @@ Run 1 failed in the process death smoke script and was fixed in `d518504` (see r
 | One session produces at most one completion record | PASS in CI (RoomFocusRepositoryTest and FocusDaoTest, run 2) |
 | Transaction and database tests pass | PASS in CI (:core:data 39 of 39, run 2). Migration covered only for schema version 1 |
 | Features do not import Room implementations | PASS (architecture check with Gradle in run 2, and static check run locally) |
-| Exported schema fails CI when missing or changed | NOT RUN: the step was changed and the schema committed after run 2. Result due on the next CI run |
+| Exported schema fails CI when missing or changed | PASS in CI (run 3, `4ecec68`): the strict step reported "Exported Room schema matches the committed files." The failing path on a changed schema was not exercised |
 
-Overall: PASS in CI and on an API 34 emulator for run 2 (`d518504`), with the schema check change not yet run, and the physical device test NOT RUN. Approved by: pending.
+Overall: PASS in CI and on an API 34 emulator for run 3 (`4ecec68`), including the strict schema check, 109 of 109 JVM tests and 42 of 42 instrumented tests. The physical device test is NOT RUN. Approved by: pending.
