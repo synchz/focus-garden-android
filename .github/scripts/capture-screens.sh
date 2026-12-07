@@ -23,12 +23,20 @@
 # When the Start control or an orientation is not reached, diagnostics are written to
 # <label>-diag-<tag>.txt and .png (focused window, resumed activity, filtered logcat, head of the last UI
 # dump, screenshot) and named in the manifest. When the app is not the focused window, BACK is pressed
-# and the activity restarted, at most 2 rounds.
+# and the activity restarted, at most 3 rounds. recover_foreground returns non-zero when the app is still
+# not focused after those rounds, and the configuration is then marked FAILED.
+#
+# An ANR or crash dialog of the app itself ("Not Responding" or "Application Error" naming
+# org.synchz.focusgarden) is an app fault, never a recovery: diagnostics are collected, the current
+# configuration is marked FAILED (no screenshots for it) and the app is only force-stopped afterwards as
+# cleanup. ANR or crash dialogs of other packages (System UI, the launcher) are still dismissed (tap
+# "Close app", else force-stop that package) and the capture continues.
 #
 # A failed capture for one configuration is written to manifest.txt and the script continues. Each
 # screenshot is also checked against the orientation the configuration asks for (landscape wider than
 # tall, portrait taller than wide) and the manifest lists its pixel size. A configuration whose
-# screenshot has the wrong orientation is marked FAILED, never ok. The script exits non-zero only when
+# screenshot has the wrong orientation, whose app showed its own ANR or crash dialog, or whose app could
+# not be brought to the foreground is marked FAILED, never ok. The script exits non-zero only when
 # no screenshot at all was produced, or when the arguments are wrong.
 set -euo pipefail
 
@@ -59,6 +67,8 @@ SETTING_BAD=""
 SCROLLS=0
 LAST_DUMP=""
 DIAG_FILES=""
+APP_FAULT=""
+FOCUS_FAIL=""
 
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
@@ -126,6 +136,8 @@ ensure_orientation() {
       log "landscape reached on attempt $attempt"
       return 0
     fi
+    # An app ANR or crash is not a rotation problem: stop retrying.
+    if [ -n "$APP_FAULT" ]; then return 1; fi
     log "NOTE: landscape attempt $attempt of 3 failed"
   done
   return 1
@@ -146,7 +158,7 @@ display_size() {
 wait_orientation() {
   local want="$1" seconds="${2:-15}" i size="" w h rot="" pw ph nat_land
   for ((i = 0; i < seconds; i++)); do
-    if [ $((i % 5)) -eq 0 ]; then recover_foreground; fi
+    if [ $((i % 5)) -eq 0 ]; then recover_foreground || return 1; fi
     size="$(display_size)"
     if [ -n "$size" ]; then
       read -r w h <<< "$size"
@@ -297,11 +309,19 @@ dialog_package() {
   echo "$1" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1
 }
 
-# dismiss_system_dialog <focus line>: clears an ANR or crash dialog. Taps "Close app" (aerr_close) from a
-# fresh UI dump; when the tap is not possible or the dialog stays, force-stops the package the dialog names.
+# dismiss_system_dialog <focus line>: clears an ANR or crash dialog of another package. Taps "Close app"
+# (aerr_close) from a fresh UI dump; when the tap is not possible or the dialog stays, force-stops the
+# package the dialog names. When the dialog names the app itself ($PACKAGE) it is an app fault: collects
+# diagnostics, sets APP_FAULT and returns 1 without touching the app. Returns 0 otherwise.
 dismiss_system_dialog() {
   local focus="$1" dump="$WORK/dialog.xml" pkg now
   pkg="$(dialog_package "$focus")"
+  if [ "$pkg" = "$PACKAGE" ]; then
+    log "ERROR: $PACKAGE shows its own ANR or crash dialog (${focus})"
+    collect_diag "app-fault"
+    APP_FAULT="app ANR or crash dialog"
+    return 1
+  fi
   if dump_ui "$dump" && has_node "$dump" android:id/aerr_close; then
     log "NOTE: dismissing system dialog (${pkg:-unknown package}) by tapping aerr_close"
     tap_node "$dump" android:id/aerr_close || true
@@ -320,18 +340,22 @@ dismiss_system_dialog() {
   else
     log "NOTE: system dialog without a known package, cannot force-stop"
   fi
+  return 0
 }
 
-# recover_foreground: when the window with focus is not the app, or is an ANR or crash dialog (even the
-# app's own), dismisses the dialog (see dismiss_system_dialog) and starts the activity again, then waits
-# 3 s. BACK does not close an ANR dialog, so it is only pressed for other windows. At most 3 rounds.
+# recover_foreground: returns 0 only when the focused window is the app and not an ANR or crash dialog.
+# For an ANR or crash dialog of another package it dismisses the dialog (see dismiss_system_dialog) and
+# starts the activity again. For the app's own dialog it returns 1 at once (APP_FAULT is set) and does
+# not start the app. For other windows it presses BACK and starts the activity. BACK does not close an
+# ANR dialog, so it is only pressed for other windows. Waits 3 s per round, at most 3 rounds; returns 1
+# (and sets FOCUS_FAIL) when the app is still not focused after them.
 recover_foreground() {
   local n focus
   for n in 1 2 3; do
     focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
     case "$focus" in
       *"Not Responding"* | *"Application Error"*)
-        dismiss_system_dialog "$focus" ;;
+        dismiss_system_dialog "$focus" || return 1 ;;
       *"$PACKAGE"*) return 0 ;;
       *)
         log "NOTE: app is not the focused window (${focus:-no focus info}); BACK and restart, round $n of 3"
@@ -341,8 +365,14 @@ recover_foreground() {
     sleep 3
   done
   focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+  case "$focus" in
+    *"Not Responding"* | *"Application Error"*)
+      dismiss_system_dialog "$focus" || return 1 ;;
+    *"$PACKAGE"*) return 0 ;;
+  esac
   log "NOTE: app still not focused after recovery (${focus:-no focus info})"
-  return 0
+  FOCUS_FAIL="app still not focused after recovery"
+  return 1
 }
 
 # find_start <orientation> <dump>: waits for the Start control, then scrolls up to 3 times. Sets
@@ -350,7 +380,7 @@ recover_foreground() {
 find_start() {
   local want="$1" dump="$2" n
   SCROLLS=0
-  recover_foreground
+  recover_foreground || return 1
   if wait_for_node "$dump" "$TAG_START" 30; then return 0; fi
   for n in 1 2 3; do
     scroll_up "$want" || return 1
@@ -418,8 +448,9 @@ screenshot() {
 }
 
 # Starts from a clean app state and the Focus screen on top.
+# Returns 1 when the app is in an ANR or crash dialog of its own or cannot be brought to the foreground.
 fresh_app() {
-  recover_foreground
+  recover_foreground || return 1
   adb shell am force-stop "$PACKAGE"
   adb shell pm clear "$PACKAGE" >/dev/null
   adb shell am start -W -n "$ACTIVITY" >/dev/null
@@ -451,20 +482,46 @@ check_shot() {
   return 0
 }
 
+# config_failed <name> <orientation> <settings note>: records FAILED for an app fault (APP_FAULT) or an
+# app that could not be focused (FOCUS_FAIL), with no screenshots. Diagnostics come from the fault (or are
+# collected now). Force-stopping the app afterwards is cleanup so the next configuration does not meet the
+# same dialog; it does not make this configuration succeed.
+config_failed() {
+  local name="$1" want="$2" note="$3" why="${APP_FAULT:-$FOCUS_FAIL}"
+  if [ -z "$APP_FAULT" ]; then collect_diag "$name-focus"; fi
+  RESULTS+=("$name: FAILED ($why; $want expected; settings: $note; diag: $DIAG_FILES)")
+  log "ERROR: $name failed: $why"
+  adb shell am force-stop "$PACKAGE" || true
+  rm -f "$OUT/$LABEL-$name-idle.png" "$OUT/$LABEL-$name-running.png"
+}
+
 # capture_config <name> <portrait|landscape>: idle and running screenshots in the current device settings.
 capture_config() {
   local name="$1" want="$2" dump="$WORK/$1.xml" ok=1 reason="" note
   note="${SETTING_NOTE:-no read-back}"
   SIZES=()
   BAD_REASON=""
+  APP_FAULT=""
+  FOCUS_FAIL=""
   if [ -n "$SETTING_BAD" ]; then ok=0; reason="$SETTING_BAD"; fi
-  fresh_app
+  if ! fresh_app; then
+    config_failed "$name" "$want" "$note"
+    return 0
+  fi
   if ! ensure_orientation "$want"; then
     log "NOTE: $want not reached for $name"
+    if [ -n "$APP_FAULT" ]; then
+      config_failed "$name" "$want" "$note"
+      return 0
+    fi
     collect_diag "$name-orientation"
     note="$note; diag: $DIAG_FILES"
   fi
   if ! find_start "$want" "$dump"; then
+    if [ -n "$APP_FAULT" ] || [ -n "$FOCUS_FAIL" ]; then
+      config_failed "$name" "$want" "$note"
+      return 0
+    fi
     collect_diag "$name-start"
     RESULTS+=("$name: FAILED (start control $TAG_START not found after $SCROLLS scroll gestures; settings: $note; diag: $DIAG_FILES)")
     return 0
@@ -514,7 +571,15 @@ record_completed() {
     rec_size="--size ${rw}x${rh}"
   fi
   log "recording $video: animation scale $scale, size ${rec_size:-device default}"
-  fresh_app
+  APP_FAULT=""
+  FOCUS_FAIL=""
+  if ! fresh_app; then
+    collect_diag "record-$suffix"
+    RESULTS+=("completed recording $suffix: WARNING no video, app not usable (${APP_FAULT:-${FOCUS_FAIL:-unknown}}; diag: $DIAG_FILES)")
+    adb shell am force-stop "$PACKAGE" || true
+    set_anim 0
+    return 0
+  fi
   if ! wait_for_node "$dump" "$TAG_START" 30; then
     collect_diag "record-$suffix"
     RESULTS+=("completed recording $suffix: WARNING no video, start control $TAG_START not found (diag: $DIAG_FILES)")

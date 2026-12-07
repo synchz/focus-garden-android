@@ -1,7 +1,7 @@
 # FG-04: Focus screen polish
 
 Date: 2026-12-07
-App commit: branch `feature/fg-04-focus-polish`, cut from `beta`. CI run 47803806371 at head 3a6831f covers the code state before the latest round of changes (see CI history). A later commit records the final run
+App commit: branch `feature/fg-04-focus-polish`, cut from `beta`. CI run 47822356282 at head b9abe52 is recorded below. Earlier run 47803806371 at head 3a6831f covers the code state before the review-round changes (see CI history). The capture-script change in this commit (an app ANR or crash dialog is marked FAILED, not recovered) is not part of run 47822356282
 Toolkit commit: 527d975bc0565fdd946471d99635b95b1227117a
 Claude Code version: 2.1.332
 Claude model: claude-sonnet-5-5
@@ -12,7 +12,7 @@ Claude model: claude-sonnet-5-5
 - Agent: `android-agent-toolkit:android-architect`, invoked twice, read-only: before editing (placement of theme tokens, reduced motion detection and the completion animation state) and on the finished working tree. Its findings and what was done with each are in the section "Boundary findings".
 - Toolkit gaps: UI and visual verification capabilities are planned in the toolkit and not available at this pin (FG-GAP-07 automated testing, FG-GAP-08 device verification). The main Claude Code session wrote the Compose code and tests, and no toolkit capability produced screenshots or ran the UI.
 
-Highest evidence level reached: CI run on an API 34 emulator (run 47803806371). Nothing was built or run on the machine that wrote the change. No physical device run.
+Highest evidence level reached: CI run on an API 34 emulator (run 47822356282 at head b9abe52). Nothing was built or run on the machine that wrote the change. No physical device run.
 
 ## Design summary
 
@@ -38,31 +38,31 @@ After the CI run the dialog pairs were added to `ContrastTest` (primary and erro
 - Docs: `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/architecture/001-architecture-decision.md`, `docs/verification/README.md`, this record.
 - Dependencies: `gradle/libs.versions.toml` gains the catalog entries `androidx-compose-runtime-saveable`, `androidx-compose-animation-core` and `androidx-compose-foundation`. `feature/focus/build.gradle.kts` declares them. `app/build.gradle.kts` adds foundation and junit.
 - CI and scripts: `.github/scripts/capture-screens.sh` (new) and a `visual-evidence` job in `.github/workflows/android-ci.yml`. They are part of the branch diff and are listed here for completeness.
-- Review round after run 47803806371: `RingMotionTest` (tick interval check), `ContrastTest` (dialog pairs), a comment in `CompletionCelebration`, and wording in `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, the ADR and `docs/verification/README.md`. These are not covered by the run recorded below.
+- Review round after run 47803806371, recorded by run 47822356282 at head b9abe52: `RingMotionTest` (tick interval check), `ContrastTest` (dialog pairs), a comment in `CompletionCelebration`, wording in `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, the ADR and `docs/verification/README.md`, and capture-script fixes already in b9abe52. The later capture-script change in this commit (app ANR or crash dialog) is not covered by that run.
 
 ## Verification
 
-Local Gradle, emulator and adb: not run on the machine that wrote the change. Reason: this machine is shared and builds are not allowed in this window. All results below come from GitHub Actions run 47803806371 at head 3a6831f, which is the code state before the latest review round.
+Local Gradle, emulator and adb: not run on the machine that wrote the change. Reason: this machine is shared and builds are not allowed in this window. All results below come from GitHub Actions run 47822356282 at head b9abe52, which includes the review-round changes after 3a6831f. The capture-script change in this commit is not part of that run.
 
 | Check | Command | Result |
 |---|---|---|
 | Architecture check self test | `.github/scripts/test-check-architecture.sh` | build job: success |
 | Architecture boundaries | `.github/scripts/check-architecture.sh` | build job: success |
-| JVM unit tests | `./gradlew :core:domain:test testDebugUnitTest` | 179 of 179 passed: ContrastTest 4, ThemeResourcesTest 2, FocusViewModelTest 46, ReducedMotionTest 2, LiveStatusTest 4, SpokenTimeTest 7, RingMotionTest 6, CelebrationRulesTest 4, FocusRulesTest 21, RestoreTimingTest 13, ActiveSessionTest 3, FocusPresetTest 2, InMemoryFocusSessionRepositoryTest 42, InMemoryContractTest 23 |
+| JVM unit tests | `./gradlew :core:domain:test testDebugUnitTest` | 180 of 180 passed: ContrastTest 4, ThemeResourcesTest 2, FocusViewModelTest 46, ReducedMotionTest 2, LiveStatusTest 4, SpokenTimeTest 7, RingMotionTest 7, CelebrationRulesTest 4, FocusRulesTest 21, RestoreTimingTest 13, ActiveSessionTest 3, FocusPresetTest 2, InMemoryFocusSessionRepositoryTest 42, InMemoryContractTest 23 |
 | Room schema check | CI step "Check exported Room schema is committed" | success (no schema change in this PR) |
 | Lint, no baseline | `./gradlew lintDebug` | success |
 | Debug build | `./gradlew :app:assembleDebug` | success |
 | Launch smoke | scripts in `.github/scripts` | emulator-launch job: success |
 | Process death smoke, strict and force-stop scenarios | scripts in `.github/scripts` | emulator-launch job: success |
 | Instrumented tests | `./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest` | 119 of 119 passed. `:app` 36: FocusScreenLayoutTest 14, FocusScreenAccessibilityTest 12, FocusScreenMotionTest 6, CancelConfirmationTest 1, LaunchSmokeTest 1, RotationTest 1, ThemeSchemeTest 1. `:core:data` 83 |
-| Screenshots and recordings | `visual-evidence` job | job: success. Screenshots for light, dark, 200% font and 200% font landscape, and a completed session recording per label, uploaded as the artifact `focus-garden-visual-evidence`. In that run the "before" landscape capture was reported FAILED by the script because the emulator did not rotate. The "after" landscape capture was 2400x1080 |
+| Screenshots and recordings | `visual-evidence` job | job: success. Screenshots for light, dark, 200% font and 200% font landscape, and two completed session recordings per label (animations on and reduced motion), uploaded as the artifact `focus-garden-visual-evidence`. In both the before and after captures every screenshot configuration was ok (portrait 1080x2400, landscape 2400x1080) and both recordings detected the completed state |
 | Physical device | none | NOT RUN. No physical device |
 | TalkBack | none | NOT RUN. Nobody listened to the screen with TalkBack. Only semantics are asserted in Compose tests |
 | 200% font scale on a real device | none | NOT RUN. Only emulator Compose tests with a forced font scale and emulator screenshots |
 | Wider API matrix | none | NOT RUN. Only API 34 |
 | Real reboot | none | NOT RUN, unchanged from FG-03 |
 | N08 device matrix | none | NOT RUN. Still the gate before `main` |
-| Changes after run 47803806371 | the review round files above | NOT RUN. Waiting for the next CI run, recorded by a later commit |
+| Changes after run 47803806371 | the review round files above, plus capture-script fixes already in b9abe52 | recorded by run 47822356282 at head b9abe52: build, emulator-launch and visual-evidence all success. The capture-script change in this commit is not part of that run |
 
 ### CI history
 
@@ -71,10 +71,11 @@ Local Gradle, emulator and adb: not run on the machine that wrote the change. Re
 - Run 47799217555: the emulator job failed to compile the accessibility test (`SemanticsActions.OnClick`).
 - Run 47802057586: one layout test failed (it clicked a control outside the viewport). The test was fixed with `performScrollTo`.
 - Run 47803806371: green.
+- Run 47822356282 at head b9abe52: green (build, emulator-launch, visual-evidence). Visual evidence: before and after each produced 8 screenshots (light, dark, 200% font and 200% font landscape, all orientation checks ok) and two completed session recordings (animations on and reduced motion), both with the completed state detected.
 
 ### Visual evidence limits
 
-The completed session recordings in run 47803806371 were captured with the animator scale at 0, so they show the reduced motion path. The CI job is being changed to record one with animations on and one with reduced motion. The smoothness of the ring and the sprout were not judged visually by anyone. The recordings are evidence for a human to look at. "Smooth countdown visual" stays logic verified by unit and Compose tests, not visually reviewed.
+Run 47822356282 records two completed session videos per label: one with animations on and one with reduced motion. Screenshots are still taken with animations off. The emulator-launch job still runs with animations switched off. The smoothness of the ring and the sprout were not judged visually by anyone. The recordings are evidence for a human to look at. "Smooth countdown visual" stays logic verified by unit and Compose tests, not visually reviewed.
 
 ## Boundary findings
 
@@ -93,11 +94,11 @@ None. No local build was possible. The maintainer commits and pushes.
 
 ## Known limitations
 
-- Animation behavior is asserted with the Compose test clock and counters. The CI emulator has animations switched off (animator scale 0), which the Compose test environment may or may not honor, so the tests do not assert partial progress of a tween. Whether the animations look smooth was not seen by anyone.
+- Animation behavior is asserted with the Compose test clock and counters. The emulator-launch job and the screenshot path run with animations switched off (animator scale 0), which the Compose test environment may or may not honor, so the tests do not assert partial progress of a tween. The visual-evidence job records one completed session with animations on and one with reduced motion. Whether the animations look smooth was not seen by anyone.
 - The two public semantics keys exist for tests.
 - The celebration plays again if the user keeps the screen open and a background expiry is reconciled when the app returns to the foreground in the same process, because the screen watched the session run. After process death it does not play.
 - The N08 device matrix is still the gate before `main`.
 
 ## Verdict
-CI PASS for run 47803806371 (code state before the review round). Review round changes: NOT RUN until the next CI run is recorded. Physical device, TalkBack and the wider API matrix: NOT RUN.
+CI PASS for run 47822356282 at head b9abe52 (includes the review-round changes). The capture-script change in this commit is not part of that run. Physical device, TalkBack and the wider API matrix: NOT RUN.
 Approved by:
