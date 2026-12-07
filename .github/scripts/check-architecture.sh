@@ -1,29 +1,68 @@
 #!/usr/bin/env bash
 # Deterministic module boundary check. Fails (exit 1) when a rule from
-# docs/architecture/001-architecture-decision.md is broken.
+# docs/architecture/001-architecture-decision.md is broken, and also when it cannot prove a rule
+# holds (missing file, Gradle failure, empty or unrecognized Gradle output). It fails closed.
 #
 # Two layers:
 #   1. Static: project(...) dependencies and library aliases in each module's build file.
 #   2. Resolved: the :core:domain compile classpath must hold no android, androidx or
-#      com.google.dagger artifact, and the :feature:focus and :app compile classpath no androidx.room. Needs Gradle; skipped with --static-only.
+#      com.google.dagger artifact, and the :feature:focus and :app compile classpath no androidx.room.
+#      Needs Gradle; skipped with --static-only.
+#
+# Environment:
+#   GRADLEW          Gradle command (default ./gradlew, relative to the root).
+#   ARCH_CHECK_ROOT  Repository root to check (default: the repository this script is in).
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."
+ROOT="${ARCH_CHECK_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+GRADLEW="${GRADLEW:-./gradlew}"
+
+cd "$ROOT"
 
 failures=0
 fail() {
   echo "FAIL: $*" >&2
   failures=$((failures + 1))
 }
+# A failure that makes further checking meaningless.
+fail_hard() {
+  echo "FAIL: $*" >&2
+  echo "Architecture check failed (cannot continue)." >&2
+  exit 1
+}
+
+# Prints the non-comment lines of a file. A missing or unreadable file is a hard failure.
+code_lines() {
+  [ -r "$1" ] || fail_hard "cannot read $1"
+  local text rc=0
+  text="$(grep -vE '^[[:space:]]*(//|\*|/\*)' "$1")" || rc=$?
+  [ "$rc" -le 1 ] || fail_hard "grep failed on $1"
+  [ -z "$text" ] || printf '%s\n' "$text"
+}
 
 # Project dependencies declared in a build file, one module path per line (for example :core:domain).
 project_deps() {
-  grep -oE 'project\("[^"]+"\)' "$1" | sed -E 's/project\("([^"]+)"\)/\1/' | sort -u || true
+  local text rc=0
+  text="$(code_lines "$1")"
+  [ -n "$text" ] || return 0
+  grep -oE 'project\("[^"]+"\)' <<<"$text" | sed -E 's/project\("([^"]+)"\)/\1/' | sort -u || true
 }
 
-# Lines that are not comments.
-code_lines() {
-  grep -vE '^[[:space:]]*(//|\*|/\*)' "$1" || true
+# True when the text in $2 matches the extended regex $1.
+matches() {
+  grep -qE "$1" <<<"$2"
+}
+
+# Sets HITS to the matching lines (file:line:text) of pattern $1 under directory $2, and returns 0
+# when there are any. A missing directory or a grep error is a hard failure.
+HITS=""
+tree_hits() {
+  local rc=0
+  [ -d "$2" ] || fail_hard "directory $2 is missing"
+  HITS="$(grep -rInE "$1" --include='*.kt' --include='*.java' --include='*.kts' --include='*.xml' \
+    --exclude-dir=build "$2")" || rc=$?
+  [ "$rc" -le 1 ] || fail_hard "grep failed on $2"
+  [ "$rc" -eq 0 ]
 }
 
 domain=core/domain/build.gradle.kts
@@ -31,10 +70,17 @@ data=core/data/build.gradle.kts
 feature=feature/focus/build.gradle.kts
 app=app/build.gradle.kts
 
+for file in settings.gradle.kts build.gradle.kts "$domain" "$data" "$feature" "$app"; do
+  [ -r "$file" ] || fail_hard "expected file $file is missing under $ROOT"
+done
+
+room_pattern='androidx\.room|libs\.androidx\.room|plugins\.androidx\.room'
+
 # Rule 1: :core:domain has no project dependency and no Android, AndroidX, Hilt or Dagger library.
 deps="$(project_deps "$domain")"
-[ -z "$deps" ] || fail ":core:domain depends on project modules: $(echo "$deps" | tr '\n' ' ')"
-if code_lines "$domain" | grep -qE 'libs\.(androidx|hilt|dagger|android)[.A-Za-z]*|com\.android|androidx\.|com\.google\.dagger|dagger\.|plugins\.(android|hilt|ksp)'; then
+[ -z "$deps" ] || fail ":core:domain depends on project modules: $(tr '\n' ' ' <<<"$deps")"
+domain_code="$(code_lines "$domain")"
+if matches 'libs\.(androidx|hilt|dagger|android)[.A-Za-z]*|com\.android|androidx\.|com\.google\.dagger|dagger\.|plugins\.(android|hilt|ksp)' "$domain_code"; then
   fail ":core:domain build file references an Android, AndroidX, Hilt, Dagger or KSP plugin or library"
 fi
 
@@ -52,7 +98,7 @@ done
 
 # Rule 4: nothing depends on :app.
 for file in "$domain" "$data" "$feature"; do
-  if project_deps "$file" | grep -qx ':app'; then
+  if matches '^:app$' "$(project_deps "$file")"; then
     fail "$file depends on :app"
   fi
 done
@@ -60,32 +106,37 @@ done
 # Rule 5: Room stays inside :core:data. :feature:focus and :core:domain must not mention it in build
 # files or sources, and :app must not declare a Room library or plugin in its build file.
 for dir in feature/focus core/domain; do
-  if grep -rIE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room' \
-    --include='*.kt' --include='*.java' --include='*.kts' --include='*.xml' \
-    --exclude-dir=build "$dir" >/dev/null 2>&1; then
-    grep -rInE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room' \
-      --include='*.kt' --include='*.java' --include='*.kts' --include='*.xml' \
-      --exclude-dir=build "$dir" >&2 || true
+  if tree_hits "$room_pattern" "$dir"; then
+    printf '%s\n' "$HITS" >&2
     fail "$dir references androidx.room (Room lives in :core:data only)"
   fi
 done
-if code_lines "$app" | grep -qE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room'; then
+if matches "$room_pattern" "$(code_lines "$app")"; then
   fail ":app build file references Room (the repository factory in :core:data hides it)"
 fi
-if grep -rIE 'import androidx\.room' --include='*.kt' --exclude-dir=build app/src >/dev/null 2>&1; then
-  fail ":app sources import androidx.room"
-fi
+[ -d app/src ] || fail_hard "directory app/src is missing"
+app_room=""
+app_rc=0
+app_room="$(grep -rIE 'import androidx\.room' --include='*.kt' --exclude-dir=build app/src)" || app_rc=$?
+[ "$app_rc" -le 1 ] || fail_hard "grep failed on app/src"
+[ "$app_rc" -ne 0 ] || fail ":app sources import androidx.room"
 
 # Room must stay an implementation detail of :core:data: no api(...) dependency on it.
-if code_lines "$data" | grep -E '(^|[^A-Za-z])api\(.*room' >/dev/null; then
+if matches '(^|[^A-Za-z])api\(.*room' "$(code_lines "$data")"; then
   fail ":core:data exposes Room with api(...); use implementation(...)"
 fi
 # Room types in :core:data are internal. A public declaration in the room package fails the check.
-if grep -rnE '^(public |open |abstract |data )*(class|interface|object) ' core/data/src/main/kotlin/org/synchz/focusgarden/core/data/room \
-  | grep -vE ':[0-9]+:internal ' >/dev/null 2>&1; then
-  grep -rnE '^(public |open |abstract |data )*(class|interface|object) ' core/data/src/main/kotlin/org/synchz/focusgarden/core/data/room \
-    | grep -vE ':[0-9]+:internal ' >&2 || true
-  fail "a Room declaration in :core:data is not internal"
+room_dir=core/data/src/main/kotlin/org/synchz/focusgarden/core/data/room
+[ -d "$room_dir" ] || fail_hard "directory $room_dir is missing"
+decl_rc=0
+decls="$(grep -rnE '^(public |open |abstract |data )*(class|interface|object) ' "$room_dir")" || decl_rc=$?
+[ "$decl_rc" -le 1 ] || fail_hard "grep failed on $room_dir"
+if [ "$decl_rc" -eq 0 ]; then
+  public_decls="$(grep -vE ':[0-9]+:internal ' <<<"$decls" || true)"
+  if [ -n "$public_decls" ]; then
+    printf '%s\n' "$public_decls" >&2
+    fail "a Room declaration in :core:data is not internal"
+  fi
 fi
 
 # Every module build file must be covered by a rule above.
@@ -96,20 +147,40 @@ for file in $(find . -name build.gradle.kts -not -path './build/*' -not -path '*
   esac
 done
 
+# Runs Gradle for the dependencies of $1 in configuration $2 and sets CLASSPATH to its output.
+# Fails hard when Gradle fails, prints nothing, or prints something that is not a dependency report.
+CLASSPATH_OUT=""
+resolve_classpath() {
+  local module="$1" conf="$2" out
+  if ! out="$("$GRADLEW" --quiet "$module:dependencies" --configuration "$conf" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    fail_hard "could not resolve $module $conf (Gradle failed)"
+  fi
+  [ -n "$out" ] || fail_hard "could not resolve $module $conf (Gradle printed nothing)"
+  if ! matches "^[|+\\\\ -]*(\\+---|\\\\---)|No dependencies|(^|[[:space:]])$conf( |\$)" "$out"; then
+    printf '%s\n' "$out" >&2
+    fail_hard "could not resolve $module $conf (unrecognized Gradle output)"
+  fi
+  CLASSPATH_OUT="$out"
+}
+
 # Resolved classpath checks. Need Gradle.
 if [ "${1:-}" != "--static-only" ]; then
   for module in :feature:focus :app; do
-    if ./gradlew --quiet "${module}:dependencies" --configuration debugCompileClasspath | grep -q 'androidx\.room'; then
+    resolve_classpath "$module" debugCompileClasspath
+    if matches 'androidx\.room' "$CLASSPATH_OUT"; then
       fail "$module compile classpath contains androidx.room"
     fi
+    if [ "$module" = ":feature:focus" ] && matches '^[|+\\ -]*project :core:data' "$CLASSPATH_OUT"; then
+      fail ":feature:focus compile classpath contains :core:data"
+    fi
   done
-  classpath="$(./gradlew --quiet :core:domain:dependencies --configuration compileClasspath)"
-  echo "$classpath"
-  if echo "$classpath" | grep -E '(^|[^A-Za-z0-9_.-])(com\.android[.A-Za-z]*|android|androidx[.A-Za-z]*|com\.google\.dagger)[:.]' >/dev/null; then
-    echo "$classpath" | grep -E '(^|[^A-Za-z0-9_.-])(com\.android[.A-Za-z]*|android|androidx[.A-Za-z]*|com\.google\.dagger)[:.]' >&2 || true
+  resolve_classpath :core:domain compileClasspath
+  echo "$CLASSPATH_OUT"
+  if matches '(^|[^A-Za-z0-9_.-])(com\.android[.A-Za-z]*|android|androidx[.A-Za-z]*|com\.google\.dagger)[:.]' "$CLASSPATH_OUT"; then
     fail ":core:domain compile classpath contains a prohibited group (android, androidx, com.google.dagger)"
   fi
-  if echo "$classpath" | grep -qE '^[|+\\ -]*project :'; then
+  if matches '^[|+\\ -]*project :' "$CLASSPATH_OUT"; then
     fail ":core:domain compile classpath contains a project module"
   fi
 fi

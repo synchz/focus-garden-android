@@ -37,6 +37,9 @@ jobs:
       - name: List modules
         run: ./gradlew projects
 
+      - name: Test the architecture check
+        run: .github/scripts/test-check-architecture.sh
+
       - name: Check architecture boundaries
         run: .github/scripts/check-architecture.sh
 
@@ -142,7 +145,10 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk launch-evidence
+            # Strict: the process must end by a genuine background kill.
             bash .github/scripts/process-death-smoke.sh launch-evidence/process-death
+            # Separate scenario: am force-stop, reported on its own.
+            SCENARIO=force-stop bash .github/scripts/process-death-smoke.sh launch-evidence/process-death-force-stop
             # The app tests and the Room tests both run even if one fails. The database is
             # wiped first so a leftover session cannot change what the app tests see.
             adb shell pm clear org.synchz.focusgarden
