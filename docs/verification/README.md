@@ -1,6 +1,10 @@
 # Verification records
 
-Every PR adds one record here, named after its step, for example `FG-00-project-bootstrap.md`. A record states what was checked, how, and what the result was. A check that did not run is marked "not run", with the reason.
+Every PR that changes code, build files, CI or schemas adds one record here, named after its step, for example `FG-00-project-bootstrap.md`. A record states what was checked, how, and what the result was. A check that did not run is marked "not run", with the reason.
+
+## Documentation-only PRs
+
+A PR that changes only documentation (Markdown files and nothing that is built, tested or run) needs no record. Its description states that no code changed and links the CI run. If a PR touches any code, build file, CI file or schema, even one line, it needs a record. When in doubt, add a record.
 
 ## Evidence levels
 
@@ -45,3 +49,4 @@ Approved by:
 
 - [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
 - [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)
+- [FG-04: Focus screen polish](FG-04-focus-polish.md)

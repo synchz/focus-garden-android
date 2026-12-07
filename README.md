@@ -4,9 +4,9 @@ An offline-first Android app that turns completed focus sessions into a growing 
 
 ## Status
 
-Early development. The project builds as four Gradle modules and the Focus screen works on a Room database. Garden and History do not exist yet.
+Early development. The project builds as four Gradle modules and the Focus screen works on a Room database, with light and dark themes, motion and accessibility handling and a launcher icon. Garden and History do not exist yet.
 
-Each step is recorded in [docs/verification/](docs/verification/), which says what was checked, how, and what was not run. No check has been run on a physical device, and no real reboot test has been run.
+Each step is recorded in [docs/verification/](docs/verification/), which says what was checked, how, and what was not run. No check has been run on a physical device, no TalkBack run has been done and no real reboot test has been run. The FG-04 screen checks run on an emulator in CI only.
 
 ## What works today
 
@@ -22,10 +22,15 @@ The Focus screen:
 - Only one session can be active at a time.
 - The screen survives rotation and activity recreation, and has a landscape layout.
 - Time is measured with a monotonic clock (`SystemClock.elapsedRealtime()`), not wall-clock time.
+- Light and dark themes with fixed colors (no dynamic color), a defined type scale, and a launcher icon that adapts to the launcher shape and to themed icons.
+- The countdown ring moves linearly between ticks while counting down (asserted by unit and Compose tests, not visually reviewed). Pausing can step the ring back by less than one tick.
+- When animations are switched off in the system settings, the ring updates in steps and nothing animates.
+- A short sprout animation plays once when a session completes. Rotation, recreation and a restart do not replay it. The sprout animation is covered by tests and a CI recording, but not visually reviewed.
+- Screen reader support: the ring reads the remaining time in words (updated once a minute while counting down), headings, selected state on the length choices, and one announced status line.
+- The layout is built to keep every control usable at 200% font scale in portrait and landscape: controls wrap, the screen scrolls, and touch targets are at least 48dp. This is covered by Compose tests that run in CI, not yet by a device or TalkBack run.
 
 ## Planned, not built yet
 
-- UI polish, font scale handling and a launcher icon.
 - Garden screen: one plant for each completed session.
 - History screen: the list of sessions, totals, and a seven-day chart.
 - Release build and a physical-device test.

@@ -42,6 +42,15 @@ object FocusTestTags {
     /** The Keep going button in the cancel confirmation. */
     const val DISMISS = "focus_cancel_dismiss"
 
+    /** The completion message. */
+    const val COMPLETED_MESSAGE = "focus_completed_message"
+
+    /** The sprout shown while a completion is on screen. */
+    const val CELEBRATION = "focus_celebration"
+
+    /** The row that holds the main controls. */
+    const val CONTROLS = "focus_controls"
+
     private const val PRESET_PREFIX = "focus_preset_"
 
     /** Tag of the chip for [preset]. */

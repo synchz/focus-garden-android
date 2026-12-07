@@ -3,6 +3,8 @@ package org.synchz.focusgarden.feature.focus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,27 +12,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -39,8 +49,10 @@ import org.synchz.focusgarden.core.domain.FocusPreset
 
 private const val MILLIS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
-private const val PERCENT = 100
-private val RING_MAX_SIZE = 240.dp
+
+/** Width of "00:00" in tabular figures, in em. Used to keep the digits inside the ring. */
+private const val TIMER_TEXT_WIDTH_EM = 3.0f
+private const val MIN_TIMER_FONT_SCALE = 0.6f
 
 /** Entry point for the Focus feature. Obtains the ViewModel and collects its state. */
 @Composable
@@ -63,6 +75,7 @@ fun FocusRoute(
         onDoneClicked = viewModel::onCompletionDismissed,
         onRetryClicked = viewModel::onRetryClicked,
         onInterruptionDismissed = viewModel::onInterruptionDismissed,
+        reduceMotion = rememberReduceMotion(),
         modifier = modifier,
     )
 }
@@ -72,9 +85,15 @@ fun FocusRoute(
  *
  * Pause, resume and cancel report the id of the session this state shows, so a tap that arrives
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
- * sits on the left and the presets and controls on the right. Both arrangements scroll.
+ * sits on the left and the presets and controls on the right. Both arrangements scroll, and the
+ * presets and controls wrap, so every control stays reachable at large font scales.
+ *
+ * The only state kept here belongs to animations: the ring position and the id of the last
+ * celebrated completion. With [reduceMotion] nothing animates.
+ *
+ * @param onCelebrationStarted Called each time the completion animation starts. For tests.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun FocusScreen(
     state: FocusUiState,
@@ -88,7 +107,9 @@ fun FocusScreen(
     onDoneClicked: () -> Unit,
     onRetryClicked: () -> Unit,
     onInterruptionDismissed: () -> Unit,
+    reduceMotion: Boolean,
     modifier: Modifier = Modifier,
+    onCelebrationStarted: () -> Unit = {},
 ) {
     // Round up so the display reads 00:00 only when the session is really over.
     val totalSeconds = (state.remainingMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
@@ -97,53 +118,88 @@ fun FocusScreen(
         (totalSeconds / SECONDS_PER_MINUTE).toInt(),
         (totalSeconds % SECONDS_PER_MINUTE).toInt(),
     )
-    val ringDescription = stringResource(
-        R.string.focus_ring_description,
-        remainingText,
-        (state.progress * PERCENT).toInt(),
-    )
+    val ringDescription = ringDescription(state)
+    val live = liveStatusOf(state)
     val scrollState = rememberScrollState()
+
+    // Did this composition see a session run? A completion that is already there when the screen
+    // first appears (restart, recreation) must not be celebrated again.
+    var watchedSessionRun by remember { mutableStateOf(false) }
+    val active = state.status == FocusStatus.RUNNING || state.status == FocusStatus.PAUSED
+    SideEffect { if (active) watchedSessionRun = true }
+    val growth = rememberCelebrationGrowth(
+        completionId = state.completionId,
+        watchedSessionRun = watchedSessionRun,
+        reduceMotion = reduceMotion,
+        onStarted = onCelebrationStarted,
+    )
 
     Surface(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(24.dp),
+                .padding(FocusSpacing.lg),
         ) {
             val landscape = maxWidth > maxHeight
             // The ring never needs more room than the window gives it.
             val ringSize = if (landscape) {
-                minOf(RING_MAX_SIZE, maxHeight, maxWidth / 2)
+                minOf(FocusSpacing.ringMaxSize, maxHeight, maxWidth / 2)
             } else {
-                minOf(RING_MAX_SIZE, maxWidth)
+                minOf(FocusSpacing.ringMaxSize, maxWidth)
             }
             val ring: @Composable () -> Unit = {
                 TimerRing(
                     progress = state.progress,
+                    nextProgress = if (state.status == FocusStatus.RUNNING) {
+                        RingMotion.progressAfter(state.remainingMillis, state.totalMillis)
+                    } else {
+                        state.progress
+                    },
+                    stepMillis = if (state.status == FocusStatus.RUNNING) RingMotion.STEP_MILLIS else 0L,
+                    resetKey = state.sessionId ?: state.status,
                     description = ringDescription,
+                    reduceMotion = reduceMotion,
                     modifier = Modifier.testTag(FocusTestTags.RING),
                     size = ringSize,
+                    completionFill = growth,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = remainingText,
-                            style = MaterialTheme.typography.displayMedium,
-                            modifier = Modifier.testTag(FocusTestTags.REMAINING),
-                        )
-                        if (state.status == FocusStatus.PAUSED) {
+                        val density = LocalDensity.current
+                        val style = MaterialTheme.typography.displayMedium
+                        // The digits follow the user's font scale as far as they still fit inside the ring.
+                        val fitScale = (ringSize - FocusSpacing.ringStroke * 2 - FocusSpacing.sm).value /
+                            TIMER_TEXT_WIDTH_EM / style.fontSize.value
+                        CompositionLocalProvider(
+                            LocalDensity provides Density(
+                                density.density,
+                                minOf(density.fontScale, fitScale).coerceAtLeast(MIN_TIMER_FONT_SCALE),
+                            ),
+                        ) {
                             Text(
-                                text = stringResource(R.string.focus_status_paused),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = remainingText,
+                                style = style.copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag(FocusTestTags.REMAINING),
                             )
                         }
                     }
                 }
             }
+            val details: @Composable () -> Unit = {
+                SessionStatus(state, live)
+                CompletedMessage(state, live, growth)
+                Notices(state, live, onRetryClicked, onInterruptionDismissed)
+                Controls(
+                    state, onStartClicked, onPauseClicked, onResumeClicked,
+                    onCancelClicked, onDoneClicked,
+                )
+            }
             if (landscape) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(FocusSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ring()
@@ -153,17 +209,11 @@ fun FocusScreen(
                             .fillMaxHeight()
                             .verticalScroll(scrollState),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                        verticalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterVertically),
                     ) {
                         Header()
                         PresetRow(state, onPresetSelected)
-                        SessionStatus(state)
-                        CompletedMessage(state)
-                        Notices(state, onRetryClicked, onInterruptionDismissed)
-                        Controls(
-                            state, onStartClicked, onPauseClicked, onResumeClicked,
-                            onCancelClicked, onDoneClicked,
-                        )
+                        details()
                     }
                 }
             } else {
@@ -172,18 +222,12 @@ fun FocusScreen(
                         .fillMaxWidth()
                         .verticalScroll(scrollState),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                 ) {
                     Header()
                     PresetRow(state, onPresetSelected)
                     ring()
-                    SessionStatus(state)
-                    CompletedMessage(state)
-                    Notices(state, onRetryClicked, onInterruptionDismissed)
-                    Controls(
-                        state, onStartClicked, onPauseClicked, onResumeClicked,
-                        onCancelClicked, onDoneClicked,
-                    )
+                    details()
                 }
             }
         }
@@ -195,54 +239,106 @@ fun FocusScreen(
         AlertDialog(
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             onDismissRequest = onCancelDismissed,
-            title = { Text(stringResource(R.string.focus_cancel_dialog_title)) },
-            text = { Text(stringResource(R.string.focus_cancel_dialog_message)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.focus_cancel_dialog_title),
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
+            text = {
+                // Scrolls, so the message and both buttons stay usable at large font scales.
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.focus_cancel_dialog_message))
+                }
+            },
             confirmButton = {
-                TextButton(
+                DestructiveAction(
+                    text = stringResource(R.string.focus_cancel_dialog_confirm),
                     onClick = onCancelConfirmed,
                     modifier = Modifier.testTag(FocusTestTags.CONFIRM),
-                ) { Text(stringResource(R.string.focus_cancel_dialog_confirm)) }
+                )
             },
             dismissButton = {
-                TextButton(
+                QuietAction(
+                    text = stringResource(R.string.focus_cancel_dialog_dismiss),
                     onClick = onCancelDismissed,
                     modifier = Modifier.testTag(FocusTestTags.DISMISS),
-                ) { Text(stringResource(R.string.focus_cancel_dialog_dismiss)) }
+                )
             },
         )
     }
 }
+
+/**
+ * Words for the ring. While the timer counts down it changes at most once a minute, so a screen
+ * reader is not interrupted every second. At completion it says the session is complete.
+ */
+@Composable
+private fun ringDescription(state: FocusUiState): String =
+    when (val spoken = spokenRemaining(state.remainingMillis, state.status == FocusStatus.RUNNING)) {
+        SpokenRemaining.Done -> stringResource(R.string.focus_ring_done)
+        SpokenRemaining.LessThanMinute -> stringResource(R.string.focus_ring_less_than_minute)
+        is SpokenRemaining.Minutes -> stringResource(
+            R.string.focus_ring_remaining,
+            pluralStringResource(R.plurals.focus_spoken_minutes, spoken.minutes, spoken.minutes),
+        )
+        is SpokenRemaining.Seconds -> stringResource(
+            R.string.focus_ring_remaining,
+            pluralStringResource(R.plurals.focus_spoken_seconds, spoken.seconds, spoken.seconds),
+        )
+        is SpokenRemaining.MinutesSeconds -> stringResource(
+            R.string.focus_ring_remaining,
+            stringResource(
+                R.string.focus_spoken_minutes_seconds,
+                pluralStringResource(R.plurals.focus_spoken_minutes, spoken.minutes, spoken.minutes),
+                pluralStringResource(R.plurals.focus_spoken_seconds, spoken.seconds, spoken.seconds),
+            ),
+        )
+    }
+
+/** Marks the one status line that screen readers announce when it changes. */
+private fun Modifier.announced(active: Boolean): Modifier =
+    if (active) semantics { liveRegion = LiveRegionMode.Polite } else this
 
 @Composable
 private fun Header() {
     Text(
         text = stringResource(R.string.focus_title),
         style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier.testTag(FocusTestTags.TITLE),
+        modifier = Modifier
+            .testTag(FocusTestTags.TITLE)
+            .semantics { heading() },
     )
     Text(
         text = stringResource(R.string.focus_choose_length),
         style = MaterialTheme.typography.bodyLarge,
+        textAlign = TextAlign.Center,
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PresetRow(state: FocusUiState, onPresetSelected: (FocusPreset) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Wraps onto more lines when the font is large, so no chip is cut off or pushed away.
+    FlowRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.sm, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
+    ) {
         state.presets.forEach { preset ->
-            FilterChip(
+            PresetChip(
+                label = stringResource(R.string.focus_preset_minutes, preset.minutes),
                 selected = preset == state.selectedPreset,
-                onClick = { onPresetSelected(preset) },
                 enabled = state.canStart,
+                onClick = { onPresetSelected(preset) },
                 modifier = Modifier.testTag(FocusTestTags.preset(preset)),
-                label = { Text(stringResource(R.string.focus_preset_minutes, preset.minutes)) },
             )
         }
     }
 }
 
 @Composable
-private fun SessionStatus(state: FocusUiState) {
+private fun SessionStatus(state: FocusUiState, live: LiveStatus) {
     val text = when (state.status) {
         FocusStatus.RUNNING -> stringResource(R.string.focus_session_running)
         FocusStatus.PAUSED -> stringResource(R.string.focus_status_paused)
@@ -251,18 +347,29 @@ private fun SessionStatus(state: FocusUiState) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.testTag(FocusTestTags.SESSION_STATUS),
+        modifier = Modifier
+            .announced(live == LiveStatus.SESSION)
+            .testTag(FocusTestTags.SESSION_STATUS),
     )
 }
 
 @Composable
-private fun CompletedMessage(state: FocusUiState) {
-    if (state.status == FocusStatus.COMPLETED) {
-        Text(
-            text = stringResource(R.string.focus_completed_message),
-            style = MaterialTheme.typography.titleMedium,
-        )
-    }
+private fun CompletedMessage(state: FocusUiState, live: LiveStatus, growth: () -> Float) {
+    if (state.status != FocusStatus.COMPLETED) return
+    Sprout(
+        growth = growth,
+        stemColor = MaterialTheme.colorScheme.secondary,
+        leafColor = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.testTag(FocusTestTags.CELEBRATION),
+    )
+    Text(
+        text = stringResource(R.string.focus_completed_message),
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .announced(live == LiveStatus.COMPLETED)
+            .testTag(FocusTestTags.COMPLETED_MESSAGE),
+    )
 }
 
 /**
@@ -272,13 +379,14 @@ private fun CompletedMessage(state: FocusUiState) {
 @Composable
 private fun Notices(
     state: FocusUiState,
+    live: LiveStatus,
     onRetryClicked: () -> Unit,
     onInterruptionDismissed: () -> Unit,
 ) {
     when (state.status) {
         FocusStatus.LOADING -> Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
             modifier = Modifier.testTag(FocusTestTags.LOADING),
         ) {
             CircularProgressIndicator()
@@ -289,18 +397,22 @@ private fun Notices(
         }
         FocusStatus.ERROR -> Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
         ) {
             Text(
                 text = stringResource(R.string.focus_load_error),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.testTag(FocusTestTags.ERROR),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .announced(live == LiveStatus.LOAD_ERROR)
+                    .testTag(FocusTestTags.ERROR),
             )
-            Button(
+            PrimaryAction(
+                text = stringResource(R.string.focus_retry),
                 onClick = onRetryClicked,
                 modifier = Modifier.testTag(FocusTestTags.RETRY),
-            ) { Text(stringResource(R.string.focus_retry)) }
+            )
         }
         else -> Unit
     }
@@ -310,7 +422,10 @@ private fun Notices(
                 text = stringResource(operation.messageRes()),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(FocusTestTags.OPERATION_ERROR),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .announced(live == LiveStatus.OPERATION_ERROR)
+                    .testTag(FocusTestTags.OPERATION_ERROR),
             )
         }
     }
@@ -320,17 +435,21 @@ private fun Notices(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(FocusSpacing.xs),
         ) {
             Text(
                 text = stringResource(R.string.focus_interrupted_message),
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.testTag(FocusTestTags.INTERRUPTED_NOTICE),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .announced(live == LiveStatus.INTERRUPTED)
+                    .testTag(FocusTestTags.INTERRUPTED_NOTICE),
             )
-            TextButton(
+            QuietAction(
+                text = stringResource(R.string.focus_interrupted_dismiss),
                 onClick = onInterruptionDismissed,
                 modifier = Modifier.testTag(FocusTestTags.INTERRUPTED_DISMISS),
-            ) { Text(stringResource(R.string.focus_interrupted_dismiss)) }
+            )
         }
     }
 }
@@ -344,6 +463,8 @@ private fun FocusOperation.messageRes(): Int = when (this) {
     FocusOperation.DISMISS_NOTICE -> R.string.focus_error_dismiss_notice
 }
 
+/** The main action first (filled), then secondary actions (outlined). They wrap when space is short. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Controls(
     state: FocusUiState,
@@ -354,38 +475,47 @@ private fun Controls(
     onDoneClicked: () -> Unit,
 ) {
     val sessionId = state.sessionId
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(
+        modifier = Modifier.testTag(FocusTestTags.CONTROLS),
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
+    ) {
         if (state.canStart || state.status == FocusStatus.LOADING) {
             // Shown but disabled while loading, so the screen does not jump when the data arrives.
-            Button(
+            PrimaryAction(
+                text = stringResource(R.string.focus_start),
                 onClick = onStartClicked,
                 enabled = state.canStart,
                 modifier = Modifier.testTag(FocusTestTags.START),
-            ) { Text(stringResource(R.string.focus_start)) }
-        }
-        if (state.status == FocusStatus.COMPLETED) {
-            OutlinedButton(
-                onClick = onDoneClicked,
-                modifier = Modifier.testTag(FocusTestTags.DONE),
-            ) { Text(stringResource(R.string.focus_done)) }
+            )
         }
         if (state.canPause && sessionId != null) {
-            Button(
+            PrimaryAction(
+                text = stringResource(R.string.focus_pause),
                 onClick = { onPauseClicked(sessionId) },
                 modifier = Modifier.testTag(FocusTestTags.PAUSE),
-            ) { Text(stringResource(R.string.focus_pause)) }
+            )
         }
         if (state.canResume && sessionId != null) {
-            Button(
+            PrimaryAction(
+                text = stringResource(R.string.focus_resume),
                 onClick = { onResumeClicked(sessionId) },
                 modifier = Modifier.testTag(FocusTestTags.RESUME),
-            ) { Text(stringResource(R.string.focus_resume)) }
+            )
+        }
+        if (state.status == FocusStatus.COMPLETED) {
+            SecondaryAction(
+                text = stringResource(R.string.focus_done),
+                onClick = onDoneClicked,
+                modifier = Modifier.testTag(FocusTestTags.DONE),
+            )
         }
         if (state.canCancel && sessionId != null) {
-            OutlinedButton(
+            SecondaryAction(
+                text = stringResource(R.string.focus_cancel),
                 onClick = { onCancelClicked(sessionId) },
                 modifier = Modifier.testTag(FocusTestTags.CANCEL),
-            ) { Text(stringResource(R.string.focus_cancel)) }
+            )
         }
     }
 }
@@ -458,5 +588,6 @@ private fun PreviewScreen(state: FocusUiState) {
         onDoneClicked = {},
         onRetryClicked = {},
         onInterruptionDismissed = {},
+        reduceMotion = false,
     )
 }

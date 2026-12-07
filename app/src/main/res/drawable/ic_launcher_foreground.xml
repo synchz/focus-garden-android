@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A sprout in the safe zone (the central 66 by 66 of the 108 by 108 canvas). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFDDF5DD"
+        android:pathData="M38,80 L70,80 C70,84 62,87 54,87 C46,87 38,84 38,80 Z" />
+    <path
+        android:fillColor="#FFDDF5DD"
+        android:pathData="M52.5,80 L52.5,55 L55.5,55 L55.5,80 Z" />
+    <path
+        android:fillColor="#FFB8F0BF"
+        android:pathData="M52.5,62 C42,62 34,55 33,42 C45,42 52.5,48 52.5,62 Z" />
+    <path
+        android:fillColor="#FF9DD4A3"
+        android:pathData="M55.5,56 C55.5,42 63,34 77,33 C77,47 69,56 55.5,56 Z" />
+</vector>

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.core.domain.FocusPreset
@@ -28,17 +29,17 @@ class LaunchSmokeTest {
         composeRule.onNodeWithTag(FocusTestTags.TITLE).assertIsDisplayed()
         composeRule.onNodeWithTag(FocusTestTags.START).assertIsDisplayed()
 
-        composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15)).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15)).performScrollTo().performClick()
         composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15)).assertIsSelected()
 
-        composeRule.onNodeWithTag(FocusTestTags.START).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
         composeRule.waitUntil(TIMEOUT_MILLIS) {
             tagIsPresent(FocusTestTags.SESSION_STATUS)
         }
         composeRule.onNodeWithTag(FocusTestTags.SESSION_STATUS).assertIsDisplayed()
         composeRule.onNodeWithTag(FocusTestTags.CANCEL).assertIsDisplayed()
 
-        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performScrollTo().performClick()
         composeRule.waitUntil(TIMEOUT_MILLIS) {
             tagIsPresent(FocusTestTags.CONFIRM)
         }

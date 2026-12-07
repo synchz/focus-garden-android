@@ -7,7 +7,7 @@ Focus Garden is an offline-first Android app (Kotlin, Jetpack Compose) that turn
 - Application ID: `org.synchz.focusgarden`
 - Min SDK 26, target SDK 36, compile SDK 36, JDK 17
 
-Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: UI polish, Garden, History, release. No physical device run and no real reboot test have been done. Do not describe those as done.
+Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a countdown ring that moves linearly between ticks (asserted by unit and Compose tests, not visually reviewed; pausing can step it back by less than one tick), a reduced motion fallback, a one time completion animation (covered by tests and a CI recording, not visually reviewed), accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: Garden, History, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
 
 ## Modules
 
@@ -51,9 +51,13 @@ All paths are under the module's `src/main`.
 - Background completion: if a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
 - Clock: `Clock` in `:core:domain`. `ElapsedRealtimeClock` (`SystemClock.elapsedRealtime()`) in `:app` is the bound one. `NanoTimeClock` in `:core:data` is not bound, because it stops in deep sleep on Android.
 - ViewModel and ticker: `FocusViewModel` in `:feature:focus`. The ticker only triggers a redraw and asks the repository to complete an expired session. Remaining time is recomputed from the clock.
-- UI: `FocusScreen`, `FocusUiState`, `TimerRing` in `:feature:focus`.
+- UI: `FocusScreen`, `FocusUiState`, `TimerRing`, `FocusControls` (buttons and preset chip), `CompletionCelebration` (play once rule and the sprout), `FocusSpacing` in `:feature:focus`. Pure helpers with JVM tests: `SpokenTime`, `RingMotion`, `ReducedMotion`, `LiveStatus`, `CelebrationRules`.
+- Theme: `FocusGardenTheme` in `:app` `ui/theme` (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`). Light and dark schemes, no dynamic color. `:feature:focus` reads `MaterialTheme` tokens only. The window colors in `res/values*/colors.xml` must equal the Compose background (`ThemeResourcesTest`). Contrast of the schemes is checked by `ContrastTest`.
+- Motion: the screen takes a stateless `reduceMotion` flag. `FocusRoute` derives it from `Settings.Global.ANIMATOR_DURATION_SCALE == 0f` and refreshes it on resume. With it set nothing animates. The completion animation plays once per completion id (saved with `rememberSaveable`) and only when the screen watched the session run, so rotation, recreation and process restore never replay it.
+- Test only semantics keys: `FocusSemanticsKeys` (ring progress, celebration growth). They are not read by accessibility services.
+- Launcher icon: vector drawables and `mipmap-anydpi-v26` in `:app`, with a monochrome layer.
 - Test tags: `FocusTestTags` in `:feature:focus`. Use them in UI tests.
-- Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`) and `core/data/src/androidTest` (Room, restart, migration and failure tests). Shared repository contract tests live in `:core:domain` test fixtures and run against both repositories.
+- Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`, and the FG-04 Compose tests `FocusScreenLayoutTest`, `FocusScreenAccessibilityTest`, `FocusScreenMotionTest`, `ThemeSchemeTest`, which draw `FocusScreen` from a fake state) and `core/data/src/androidTest` (Room, restart, migration and failure tests). Shared repository contract tests live in `:core:domain` test fixtures and run against both repositories.
 
 ## Coding rules
 
@@ -77,7 +81,7 @@ See `CONTRIBUTING.md`.
 
 ## Verification rule
 
-Every PR adds a record `docs/verification/FG-NN-short-name.md` (template in `docs/verification/README.md`). Report a check as passed only with its command and result. A check that did not run is "not run", with the reason. Never commit raw session transcripts or personal configuration such as `.claude/settings.local.json`.
+Every PR that changes code, build files, CI or schemas adds a record `docs/verification/FG-NN-short-name.md` (template in `docs/verification/README.md`). A PR that changes only documentation needs no record: its description states that no code changed and links the CI run. When in doubt, add a record. Report a check as passed only with its command and result. A check that did not run is "not run", with the reason. Never commit raw session transcripts or personal configuration such as `.claude/settings.local.json`.
 
 ## Android toolkit assets
 
@@ -104,7 +108,7 @@ Local plugin: treat the toolkit clone as a versioned dependency at the recorded 
 
 - Base package: `org.synchz.focusgarden`
 - Build: `./gradlew :app:assembleDebug`
-- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task)
+- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task). This also runs the JVM tests in `:feature:focus` and `:app`
 - Lint: `./gradlew lintDebug`
 - Instrumented tests in `:app` and `:core:data` (needs a running emulator or device): `./gradlew connectedDebugAndroidTest`
 - Architecture check: `.github/scripts/check-architecture.sh`. Its test: `.github/scripts/test-check-architecture.sh`

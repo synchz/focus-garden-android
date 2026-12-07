@@ -27,11 +27,12 @@ data class FocusUiState(
     val interruptedSessionId: Long? = null,
     /** The operation that last failed and has not succeeded since, or null. */
     val operationError: FocusOperation? = null,
+    /** Id of the completed session this state shows while [status] is COMPLETED, otherwise null. */
+    val completionId: Long? = null,
 ) {
     /** Share of the session that is done, from 0 (just started) to 1 (complete). */
     val progress: Float
-        get() = if (totalMillis <= 0L) 0f
-        else (1f - remainingMillis.toFloat() / totalMillis.toFloat()).coerceIn(0f, 1f)
+        get() = RingMotion.progressAt(remainingMillis, totalMillis)
 
     val canStart: Boolean get() = status == FocusStatus.IDLE || status == FocusStatus.COMPLETED
     val canPause: Boolean get() = status == FocusStatus.RUNNING
