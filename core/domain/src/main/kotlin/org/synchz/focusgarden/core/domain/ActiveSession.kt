@@ -15,6 +15,9 @@ enum class SessionStatus { RUNNING, PAUSED }
  * @property accumulatedElapsedMillis Focused time banked before the last resume.
  * @property lastResumeMillis Reading of [Clock.elapsedRealtimeMillis] when the session last
  * started or resumed. Only meaningful when compared with readings from the same clock.
+ * @property startedAtEpochMillis Wall clock reading ([WallClock]) at the first start. Kept
+ * unchanged through pause, resume and process death. Used only to label history. Null for a
+ * session that was stored before this field existed.
  */
 data class ActiveSession(
     val id: Long,
@@ -22,6 +25,7 @@ data class ActiveSession(
     val status: SessionStatus,
     val accumulatedElapsedMillis: Long,
     val lastResumeMillis: Long,
+    val startedAtEpochMillis: Long? = null,
 ) {
     /** The planned length of this session in milliseconds. */
     val plannedMillis: Long get() = preset.duration.inWholeMilliseconds

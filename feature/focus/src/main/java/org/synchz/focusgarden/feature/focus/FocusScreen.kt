@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,8 +23,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -57,6 +61,8 @@ fun FocusRoute(
         onCancelConfirmed = viewModel::onCancelConfirmed,
         onCancelDismissed = viewModel::onCancelDismissed,
         onDoneClicked = viewModel::onCompletionDismissed,
+        onRetryClicked = viewModel::onRetryClicked,
+        onInterruptionDismissed = viewModel::onInterruptionDismissed,
         modifier = modifier,
     )
 }
@@ -68,6 +74,7 @@ fun FocusRoute(
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
  * sits on the left and the presets and controls on the right. Both arrangements scroll.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FocusScreen(
     state: FocusUiState,
@@ -79,6 +86,8 @@ fun FocusScreen(
     onCancelConfirmed: () -> Unit,
     onCancelDismissed: () -> Unit,
     onDoneClicked: () -> Unit,
+    onRetryClicked: () -> Unit,
+    onInterruptionDismissed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Round up so the display reads 00:00 only when the session is really over.
@@ -117,7 +126,11 @@ fun FocusScreen(
                     size = ringSize,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = remainingText, style = MaterialTheme.typography.displayMedium)
+                        Text(
+                            text = remainingText,
+                            style = MaterialTheme.typography.displayMedium,
+                            modifier = Modifier.testTag(FocusTestTags.REMAINING),
+                        )
                         if (state.status == FocusStatus.PAUSED) {
                             Text(
                                 text = stringResource(R.string.focus_status_paused),
@@ -146,6 +159,7 @@ fun FocusScreen(
                         PresetRow(state, onPresetSelected)
                         SessionStatus(state)
                         CompletedMessage(state)
+                        Notices(state, onRetryClicked, onInterruptionDismissed)
                         Controls(
                             state, onStartClicked, onPauseClicked, onResumeClicked,
                             onCancelClicked, onDoneClicked,
@@ -165,6 +179,7 @@ fun FocusScreen(
                     ring()
                     SessionStatus(state)
                     CompletedMessage(state)
+                    Notices(state, onRetryClicked, onInterruptionDismissed)
                     Controls(
                         state, onStartClicked, onPauseClicked, onResumeClicked,
                         onCancelClicked, onDoneClicked,
@@ -175,7 +190,10 @@ fun FocusScreen(
     }
 
     if (state.pendingCancelSessionId != null) {
+        // The dialog is its own window, so the resource id mapping set on the activity root does
+        // not reach it. Set it again on the dialog surface, an ancestor of both buttons.
         AlertDialog(
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             onDismissRequest = onCancelDismissed,
             title = { Text(stringResource(R.string.focus_cancel_dialog_title)) },
             text = { Text(stringResource(R.string.focus_cancel_dialog_message)) },
@@ -247,6 +265,85 @@ private fun CompletedMessage(state: FocusUiState) {
     }
 }
 
+/**
+ * Everything that is not the timer itself: the loading indicator, the failed-load message with
+ * Retry, the message for a failed operation and the notice that a restart ended the session.
+ */
+@Composable
+private fun Notices(
+    state: FocusUiState,
+    onRetryClicked: () -> Unit,
+    onInterruptionDismissed: () -> Unit,
+) {
+    when (state.status) {
+        FocusStatus.LOADING -> Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag(FocusTestTags.LOADING),
+        ) {
+            CircularProgressIndicator()
+            Text(
+                text = stringResource(R.string.focus_loading),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        FocusStatus.ERROR -> Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.focus_load_error),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.testTag(FocusTestTags.ERROR),
+            )
+            Button(
+                onClick = onRetryClicked,
+                modifier = Modifier.testTag(FocusTestTags.RETRY),
+            ) { Text(stringResource(R.string.focus_retry)) }
+        }
+        else -> Unit
+    }
+    state.operationError?.let { operation ->
+        if (state.status != FocusStatus.ERROR) {
+            Text(
+                text = stringResource(operation.messageRes()),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(FocusTestTags.OPERATION_ERROR),
+            )
+        }
+    }
+    if (state.interruptedSessionId != null &&
+        state.status != FocusStatus.LOADING &&
+        state.status != FocusStatus.ERROR
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.focus_interrupted_message),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.testTag(FocusTestTags.INTERRUPTED_NOTICE),
+            )
+            TextButton(
+                onClick = onInterruptionDismissed,
+                modifier = Modifier.testTag(FocusTestTags.INTERRUPTED_DISMISS),
+            ) { Text(stringResource(R.string.focus_interrupted_dismiss)) }
+        }
+    }
+}
+
+private fun FocusOperation.messageRes(): Int = when (this) {
+    FocusOperation.START -> R.string.focus_error_start
+    FocusOperation.PAUSE -> R.string.focus_error_pause
+    FocusOperation.RESUME -> R.string.focus_error_resume
+    FocusOperation.CANCEL -> R.string.focus_error_cancel
+    FocusOperation.COMPLETE -> R.string.focus_error_complete
+    FocusOperation.DISMISS_NOTICE -> R.string.focus_error_dismiss_notice
+}
+
 @Composable
 private fun Controls(
     state: FocusUiState,
@@ -258,9 +355,11 @@ private fun Controls(
 ) {
     val sessionId = state.sessionId
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.canStart) {
+        if (state.canStart || state.status == FocusStatus.LOADING) {
+            // Shown but disabled while loading, so the screen does not jump when the data arrives.
             Button(
                 onClick = onStartClicked,
+                enabled = state.canStart,
                 modifier = Modifier.testTag(FocusTestTags.START),
             ) { Text(stringResource(R.string.focus_start)) }
         }
@@ -323,6 +422,24 @@ private fun FocusScreenPausedPreview() {
 
 @Preview(showBackground = true)
 @Composable
+private fun FocusScreenLoadingPreview() {
+    MaterialTheme { PreviewScreen(FocusUiState(status = FocusStatus.LOADING)) }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun FocusScreenErrorPreview() {
+    MaterialTheme { PreviewScreen(FocusUiState(status = FocusStatus.ERROR)) }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun FocusScreenInterruptedPreview() {
+    MaterialTheme { PreviewScreen(FocusUiState(interruptedSessionId = 3L)) }
+}
+
+@Preview(showBackground = true)
+@Composable
 private fun FocusScreenCompletedPreview() {
     MaterialTheme { PreviewScreen(FocusUiState(status = FocusStatus.COMPLETED, remainingMillis = 0L)) }
 }
@@ -339,5 +456,7 @@ private fun PreviewScreen(state: FocusUiState) {
         onCancelConfirmed = {},
         onCancelDismissed = {},
         onDoneClicked = {},
+        onRetryClicked = {},
+        onInterruptionDismissed = {},
     )
 }

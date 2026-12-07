@@ -7,7 +7,7 @@ Focus Garden is an offline-first Android app (Kotlin, Jetpack Compose) that turn
 - Application ID: `org.synchz.focusgarden`
 - Min SDK 26, target SDK 36, compile SDK 36, JDK 17
 
-Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on an in-memory repository. Not built yet: Room persistence and process death recovery (next), UI polish, Garden, History, release. Do not describe those as done.
+Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: UI polish, Garden, History, release. No physical device run and no real reboot test have been done. Do not describe those as done.
 
 ## Modules
 
@@ -18,7 +18,7 @@ Recorded in `docs/architecture/001-architecture-decision.md`. Read it before add
 | `:app` | Android application (Hilt, KSP) | `:feature:focus`, `:core:domain`, `:core:data` |
 | `:feature:focus` | Android library (Compose, Hilt, KSP) | `:core:domain` |
 | `:core:domain` | Pure Kotlin JVM | no project module |
-| `:core:data` | Kotlin JVM, in-memory repository for now | `:core:domain` |
+| `:core:data` | Android library (Room, KSP, no Hilt) | `:core:domain` |
 
 Rules:
 
@@ -26,7 +26,17 @@ Rules:
 - `:feature:focus` never depends on `:core:data` or on another feature.
 - Only `:app` binds contracts to implementations (`di/DataModule.kt`).
 - No `:core:designsystem` yet. Add it when a second feature needs shared UI.
-- `.github/scripts/check-architecture.sh` checks these rules.
+- `RoomFocusRepository` is `internal` to `:core:data`. Other modules get a `FocusSessionRepository` from `FocusRepositoryFactory`.
+
+`.github/scripts/check-architecture.sh` enforces these automatically (it fails closed, and `.github/scripts/test-check-architecture.sh` tests it with planted violations):
+
+- `:core:domain` has no project dependency and no Android, AndroidX, Hilt, Dagger or KSP plugin or library in its build file, and its compile classpath holds none of them.
+- `:core:data` depends on no project other than `:core:domain`.
+- `:feature:focus` depends on neither `:core:data` nor `:app`, and nothing depends on `:app`.
+- Room stays in `:core:data`: `:feature:focus` and `:core:domain` do not mention `androidx.room`, `:app` declares and imports no Room, the `:feature:focus` and `:app` compile classpaths hold no `androidx.room`, `:core:data` does not expose Room with `api(...)`, and every declaration in its `room` package is `internal`.
+- Every module build file is covered by a rule, so a new module fails the check until the script knows it.
+
+Everything else described here (injected clocks, no wall clock timing, stateless composables, bindings only in `:app`) is a convention kept by code and tests, not by that script.
 
 ## Where things live
 
@@ -34,12 +44,16 @@ All paths are under the module's `src/main`.
 
 - State machine: `FocusRules` in `:core:domain`. Pure functions that take a clock reading. Disallowed transitions return null.
 - Repository contract: `FocusSessionRepository` in `:core:domain`. Pause, resume and cancel take the expected session id, checked in the same atomic step as the change, and return a `SessionMutationResult`. The repository owns completion acknowledgement (`acknowledgeCompletion`, `FocusRepositoryState.lastAcknowledgedCompletionId`), so a recreated screen does not replay a completion.
-- Implementation: `InMemoryFocusSessionRepository` in `:core:data`. It applies the rules under one lock and publishes one `FocusRepositoryState` snapshot per transition.
+- Implementation: `RoomFocusRepository` (internal) in `:core:data`, created through `FocusRepositoryFactory`, which returns `FocusSessionRepository`. `:app` binds it as a singleton with the Android clocks, boot identity and zone provider. It runs each operation under one mutex and one Room transaction and publishes one `FocusRepositoryState` snapshot after the commit. Storage failures come back as `RepositoryResult.Failed`, not as exceptions. `InMemoryFocusSessionRepository` stays in `:core:data` as a reference implementation and is not bound in the app.
+- Database: Room schema version 2 with a migration from 1. Schema JSON files are committed under `core/data/schemas` and CI checks them. Change the database only together with the new schema file.
+- Restore after process death: `RestoreTiming` in `:core:domain`. The monotonic clock is used only when the boot is confirmed to be the same. After a reboot, or when the boot cannot be confirmed, the session is interrupted with no credit. The wall clock never adds focus time; it is used only to attribute history.
+- History: a completed session stores its start time, record time and the local date at record time.
+- Background completion: if a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
 - Clock: `Clock` in `:core:domain`. `ElapsedRealtimeClock` (`SystemClock.elapsedRealtime()`) in `:app` is the bound one. `NanoTimeClock` in `:core:data` is not bound, because it stops in deep sleep on Android.
 - ViewModel and ticker: `FocusViewModel` in `:feature:focus`. The ticker only triggers a redraw and asks the repository to complete an expired session. Remaining time is recomputed from the clock.
 - UI: `FocusScreen`, `FocusUiState`, `TimerRing` in `:feature:focus`.
 - Test tags: `FocusTestTags` in `:feature:focus`. Use them in UI tests.
-- Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`).
+- Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`) and `core/data/src/androidTest` (Room, restart, migration and failure tests). Shared repository contract tests live in `:core:domain` test fixtures and run against both repositories.
 
 ## Coding rules
 
@@ -90,9 +104,9 @@ Local plugin: treat the toolkit clone as a versioned dependency at the recorded 
 
 - Base package: `org.synchz.focusgarden`
 - Build: `./gradlew :app:assembleDebug`
-- Unit tests: `./gradlew :core:domain:test :core:data:test testDebugUnitTest`
+- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task)
 - Lint: `./gradlew lintDebug`
-- Instrumented tests (needs a running emulator or device): `./gradlew :app:connectedDebugAndroidTest`
-- Architecture check: `.github/scripts/check-architecture.sh`
-- CI (`.github/workflows/android-ci.yml`): job `build` runs the architecture check, unit tests, lint and the debug APK with a checksum. Job `emulator-launch` runs an API 34 emulator, the launch smoke script and the three instrumented tests.
+- Instrumented tests in `:app` and `:core:data` (needs a running emulator or device): `./gradlew connectedDebugAndroidTest`
+- Architecture check: `.github/scripts/check-architecture.sh`. Its test: `.github/scripts/test-check-architecture.sh`
+- CI (`.github/workflows/android-ci.yml`): job `build` runs the architecture check self test, the architecture check, unit tests, the strict schema check, lint and the debug APK with a checksum. Job `emulator-launch` runs an API 34 emulator, the launch smoke, the process death smoke in a strict background kill scenario and a separate force-stop scenario, and the instrumented tests in `:app` and `:core:data`.
 - Environment notes: JDK 17, Android SDK 36, CI on GitHub Actions. The workstation used so far has JDK 21 and does not run Gradle; CI does the builds.

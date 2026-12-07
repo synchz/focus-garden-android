@@ -19,8 +19,12 @@ import org.junit.Test
 import org.synchz.focusgarden.core.domain.Clock
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
+import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.SessionMutationResult
 import org.synchz.focusgarden.core.domain.SessionStatus
+import org.synchz.focusgarden.core.domain.testing.FakeWallClock
+import org.synchz.focusgarden.core.domain.testing.FakeZoneProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InMemoryFocusSessionRepositoryTest {
@@ -29,9 +33,34 @@ class InMemoryFocusSessionRepositoryTest {
         override fun elapsedRealtimeMillis(): Long = now
     }
 
+    /**
+     * Unwraps the results, so the checks below read as they did before calls returned a
+     * [RepositoryResult]. The in-memory repository never fails, so a failure is a test error.
+     */
+    private class Unwrapped(private val inner: FocusSessionRepository) {
+        val state get() = inner.state
+        val activeSession get() = inner.activeSession
+        val completedSessions get() = inner.completedSessions
+
+        private fun <T> RepositoryResult<T>.ok(): T = when (this) {
+            is RepositoryResult.Success -> value
+            is RepositoryResult.Failed -> throw AssertionError("unexpected failure: $error")
+        }
+
+        suspend fun startSession(preset: FocusPreset) = inner.startSession(preset).ok()
+        suspend fun pauseSession(id: Long) = inner.pauseSession(id).ok()
+        suspend fun resumeSession(id: Long) = inner.resumeSession(id).ok()
+        suspend fun cancelActiveSession(id: Long) = inner.cancelActiveSession(id).ok()
+        suspend fun acknowledgeCompletion(id: Long) = inner.acknowledgeCompletion(id).ok()
+        suspend fun completeIfExpired() = inner.completeIfExpired().ok()
+    }
+
     private val minute = 60_000L
     private val clock = FakeClock()
-    private val repository = InMemoryFocusSessionRepository(clock)
+    private val wall = FakeWallClock()
+    private val repository = Unwrapped(
+        InMemoryFocusSessionRepository(clock, wall, FakeZoneProvider()),
+    )
 
     private fun active() = repository.state.value.activeSession
     private fun completed() = repository.state.value.completedSessions

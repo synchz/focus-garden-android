@@ -12,7 +12,7 @@ Focus Garden is an offline-first Android app built with Kotlin and Jetpack Compo
 - Three planned features: focus timer, virtual garden, session history and progress.
 - Maintained by one developer at first.
 - The app is a public demonstration of android-agent-toolkit, so module boundaries must be enforced by the compiler, not only by convention, and each check must be reproducible.
-- This change builds the Focus feature only, on an in-memory repository. Room persistence arrives in a separate change.
+- The Focus feature first ran on an in-memory repository. Room persistence and process death recovery arrived in FG-03 (see "Persistence and process death" below).
 
 At the start of this change the repository held a README and no build files, no earlier architecture records and no other decisions to preserve.
 
@@ -26,8 +26,8 @@ Use a layered multi-module structure with four modules: `:app`, `:feature:focus`
 |---|---|---|---|
 | `:app` | Android application, Kotlin Android, Compose compiler, Hilt, KSP | Application class, single activity, Compose theme (`ui/theme`), Hilt module that binds implementations to contracts | `:feature:focus`, `:core:domain`, `:core:data` |
 | `:feature:focus` | Android library, Kotlin Android, Compose compiler, Hilt, KSP | Focus screen, state holder (`@HiltViewModel`), UI state | `:core:domain` |
-| `:core:domain` | Kotlin JVM | Models, repository contract, clock abstraction | no project module |
-| `:core:data` | Kotlin JVM | In-memory repository, clock implementation | `:core:domain` |
+| `:core:domain` | Kotlin JVM | Models, repository contract, clock abstractions (`Clock`, `WallClock`, `BootIdentity`), pure session rules and restore timing | no project module |
+| `:core:data` | Android library, Kotlin Android, KSP, Room plugin | Room database, internal `RoomFocusRepository`, public `FocusRepositoryFactory`, in-memory reference repository, JVM clock | `:core:domain` |
 
 ```
 :app --> :feature:focus --> :core:domain
@@ -40,15 +40,16 @@ Use a layered multi-module structure with four modules: `:app`, `:feature:focus`
 
 1. `:core:domain` applies only the Kotlin JVM plugin and has no `project(...)` dependency. Android, AndroidX, Compose, Hilt and persistence types cannot be imported there, so a violation is a compile error.
 2. `:feature:focus` never depends on `:core:data` or on another feature. It sees domain contracts only.
-3. `:core:data` has `:core:domain` as its only project dependency. It has no Android or Hilt dependency while it is a plain JVM module.
+3. `:core:data` has `:core:domain` as its only project dependency. It is an Android library with Room and KSP, and has no Hilt dependency. Room is an `implementation` dependency and its types are `internal`, so no other module can compile against Room. `RoomFocusRepository` is `internal`, and `:app` gets a `FocusSessionRepository` only through the public `FocusRepositoryFactory.create(...)`, which returns the domain contract. Hilt is not used in `:core:data`.
 4. Only `:app` sees both contracts and implementations. All bindings live in `:app` (`di/DataModule.kt`).
 5. A future `:feature:garden` or `:feature:history` follows rule 2 and is joined to the others only in `:app`.
+6. `:feature:focus` and `:core:domain` never reference `androidx.room`, in build files or sources. `.github/scripts/check-architecture.sh` fails if they do, and also if `:app` references Room (see "Checks that show the structure holds" for the full list it enforces).
 
 ### Choices recorded
 
-- Dependency injection: Hilt. Bindings use `@Provides` in `:app` because the implementations carry no annotations. The domain module carries no DI annotations. The ViewModel is annotated in `:feature:focus`, which is why that module applies Hilt and KSP.
-- First data source: `InMemoryFocusSessionRepository`, backed by a `MutableStateFlow`. Sessions are lost when the process ends.
-- Time: `Clock` in domain exposes monotonic elapsed milliseconds. `ElapsedRealtimeClock` in `:app` implements it with `SystemClock.elapsedRealtime()`, which keeps counting while the device sleeps. `NanoTimeClock` in data (`System.nanoTime()`) stays as a plain JVM implementation, but it is not bound in the app because it stops in deep sleep on Android.
+- Dependency injection: Hilt. Bindings use `@Provides` in `:app` because the implementations carry no annotations. `:core:data` has no Hilt dependency. The domain module carries no DI annotations. The ViewModel is annotated in `:feature:focus`, which is why that module applies Hilt and KSP.
+- Data source: `RoomFocusRepository`, created through `FocusRepositoryFactory` and bound in `:app` as a singleton with the Android clocks, boot identity and zone provider. It is stored in `focus-garden.db`. `InMemoryFocusSessionRepository` stays in `:core:data` as the fast reference implementation, with its unit tests. It is not bound in the app.
+- Time: `Clock` in domain exposes monotonic elapsed milliseconds. `ElapsedRealtimeClock` in `:app` implements it with `SystemClock.elapsedRealtime()`, which keeps counting while the device sleeps. `NanoTimeClock` in data (`System.nanoTime()`) stays as a plain JVM implementation, but it is not bound in the app because it stops in deep sleep on Android. `WallClock` (`System.currentTimeMillis()`), `BootIdentity` (`Settings.Global.BOOT_COUNT`) and `ZoneProvider` (`java.time.ZoneId`) are domain interfaces with Android implementations in `:app`. The wall clock and zone are used only to attribute history. `BootIdentity` is used only to confirm a restart is in the same boot.
 - Use cases: none yet. The only operations are plain repository calls, and a use case that forwards one call would add nothing. The session state machine is a set of pure functions, `FocusRules`, in `:core:domain`, and the repository applies them atomically, so no use case is needed for it. A use case is added when a rule appears that spans more than one repository.
 - Theme: `FocusGardenTheme` lives in `:app/ui/theme`.
 - Build files repeat `compileSdk`, `minSdk` and the JVM target 17 across the three Android and JVM module groups. Convention plugins are deferred until the duplication costs more than it clarifies.
@@ -70,9 +71,26 @@ The project plan listed five initial modules. The skill and the architect agent 
 | Per-feature domain modules | No size or ownership pressure with one developer |
 | Use case per repository call | Forwarding calls hides no rule |
 
+## Persistence and process death
+
+Added by FG-03 and revised in its second round. Advice from the `android-architect` agent was followed except where noted in `docs/verification/FG-03-room-persistence.md`.
+
+- Tables (schema version 2, exported to `core/data/schemas` and committed, with `1.json` and `2.json`): `active_session` (one row), `completed_session` (primary key = session id, inserted with IGNORE, so a session has at most one record) and `repository_meta` (one row: highest session id ever issued, last acknowledged completion id, and the pending interruption notice). There is no destructive migration fallback.
+- Version 2 fields: `active_session` gains `startedAtEpochMillis` and loses the wall clock reading. `completed_session` gains `plannedMillis`, `startedAtEpochMillis`, `recordedAtEpochMillis`, `recordedLocalDate` (ISO text) and `recordedZoneId`. `repository_meta` gains `interruptedSessionId` and `interruptedPreset`. A completion stores the local date once, at record time, so a later zone change does not move it.
+- `Migration(1, 2)` is plain SQL (`Migrations.kt`) and does not depend on the current entity classes. It rebuilds the two session tables, maps enum names to stable codes, copies `focusedMillis` into `plannedMillis`, and leaves the new history fields null for old rows, meaning "recorded before history fields existed". `MigrationTest` opens the exported `1.json` and `2.json` schemas and checks the migrated data.
+- Stable stored codes (`StoredCodes`): presets are stored as their minutes (1, 15, 25, 50) and statuses as 1 (running) and 2 (paused). 0 marks an unknown value. Renaming or reordering an enum no longer changes stored data. An unreadable completed row stays in the table and is counted in `unreadableCompletedCount`. An unreadable active row is cleared and replaced by an interruption notice. Neither stops the app from starting.
+- Singleton rows: the `slot` column has no default value, and database triggers reject any slot other than 1 on insert and update, for fresh and migrated databases. Room has no annotation for a CHECK constraint, and triggers leave the exported schema as Room generates it.
+- Session ids come from the persisted counter in `repository_meta`, not from the highest stored id, because a cancelled session leaves no row and its id must not be reused after a restart.
+- Atomicity: every operation holds one mutex, reads the clock once, runs its writes in one Room transaction and publishes one `FocusRepositoryState` after the commit. `state` is a state flow owned by the repository, not a Room query flow, which could show one table before the other. Once an operation holds the lock it runs in `NonCancellable`, so a cancelled caller cannot leave the published state behind the database. Each clock is read once per operation, before the transaction opens. `completeIfExpired` is called every second by the screen, so it touches the database only when a session has actually expired.
+- Persistence errors are results, not exceptions. Every mutating call returns `RepositoryResult<T>`: `Success(value)` or `Failed(RepositoryError)`. The pause, resume and cancel success value is still `SessionMutationResult`, so there are three outcomes: applied, rejected (stale session or not allowed) and failed. Only cancellation is rethrown. A failed write leaves the committed snapshot as it was.
+- First load: the repository publishes `status` Loading until the stored state is read, then Ready. A failed first load publishes Failed, never an empty Ready state, and every operation and `retry()` retries an unfinished load. The screen shows Loading, then either the stored state or an Error state with Retry, so there is no Idle flash before a restored session.
+- Restore rule (`RestoreTiming`, pure, in `:core:domain`): the monotonic clock counts time only within a confirmed same boot, meaning the stored and current boot counts are both known and equal and the current reading is not lower than the stored one. In every other case (a reboot, an unknown stored or current boot count, a lower reading) a running or paused session is interrupted: no completion is recorded, no focus time is credited, and the session id and preset go into a one time notice that the screen shows until it is dismissed. The wall clock never adds focus time. It is used only to attribute history (start time, record time, local date). A paused session gains nothing while the process was dead. In a confirmed same boot the elapsed time is banked into `accumulatedElapsedMillis` (capped at the planned length) and counting restarts at the current reading, so a second restart does not count the same time twice. An expired session is not completed by the load. The first `completeIfExpired` or other operation completes it, exactly once, and a session reconciled after the process was dead is stamped with the wall clock at reconciliation.
+- Consequence: on a device where the boot count is unreadable, every process death with an active session ends that session as interrupted. This is accepted, because crediting time that cannot be confirmed would be worse.
+- Not covered: a foreground service or notification (a session whose process was killed does not alert the user), a real reboot test, and a physical device run.
+
 ## Version baseline
 
-All versions are declared in `gradle/libs.versions.toml`. Existence of each artifact was checked on 2026-12-06 with HTTP requests to Maven Central, Google Maven and services.gradle.org. Compatibility notes come from the published Android Gradle plugin 8.11 release notes and artifact metadata. No build had run when this was recorded.
+All versions are declared in `gradle/libs.versions.toml`. Existence of each artifact was checked on 2026-12-06 and 2026-12-07 with HTTP requests to Maven Central, Google Maven and services.gradle.org. Compatibility notes come from the published Android Gradle plugin 8.11 release notes and artifact metadata. The versions were then built in CI.
 
 | Item | Version | Notes |
 |---|---|---|
@@ -90,26 +108,28 @@ All versions are declared in `gradle/libs.versions.toml`. Existence of each arti
 | kotlinx-coroutines | 1.10.2 | |
 | JUnit | 4.13.2 | |
 | androidx test runner, ext junit | 1.7.0, 1.3.0 | Used by the instrumented tests in `:app` |
-| navigation-compose 2.9.8, Room 2.8.4 | not in the catalog | Verified to exist. Added by the change that first uses them (a second destination, and persistence) |
+| Room (runtime, ktx, compiler, testing) and the Room Gradle plugin `androidx.room` | 2.8.5 | Added in FG-03. 2.8.5 is the latest stable release in `maven-metadata.xml` on Google Maven (checked 2026-12-07); all four artifacts and the plugin marker exist there. Its POM depends on `kotlin-stdlib` 2.1.20 and coroutines 1.8.1, which Kotlin 2.2.21 and coroutines 1.10.2 satisfy. Room 2.8 generates through KSP2, the line used here (2.2.21-2.0.5). CI built and ran it (see `docs/verification/FG-03-room-persistence.md`) |
+| androidx test core | 1.7.0 | Added in FG-03, for `ApplicationProvider` in the Room instrumented tests |
+| navigation-compose 2.9.8 | not in the catalog | Verified to exist. Added by the change that first uses it (a second destination) |
 
 Wrapper checksums (from services.gradle.org):
 
 - `gradle-wrapper.jar` SHA-256: `81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f`
 - `gradle-8.13-bin.zip` SHA-256 (set as `distributionSha256Sum`): `20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78`
 
-Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this build, and that the androidx artifacts' own minimum compile SDK and AGP requirements are met. Neither was checked by a build.
+CI builds and runs this combination (Hilt 2.57.2 and Room 2.8.5 under KSP 2.2.21-2.0.5). The results are in the verification records.
 
 ## Consequences
 
-- In-memory data is lost when the process ends. Room replaces the data module's implementation and the binding in `:app` later. Feature and domain code do not change.
-- `:core:data` becomes an Android library with KSP when Room arrives.
+- Sessions and history survive process death within the same boot. The in-memory repository was replaced by Room by changing the binding in `:app` and the data module. `:feature:focus` did not change its dependencies or its module boundaries, but its sources did change: the `FocusScreen` test tag semantics in round 1, and in round 2 the Loading state, the Error state with Retry, operation error text, and the interruption notice with its Dismiss button.
+- `:core:data` is now an Android library with KSP. It has no `test` task. Its database tests are instrumented tests that need the emulator, and the shared repository contract tests (in `:core:domain` test fixtures) run against both repositories.
 - Four modules means four build files and some repeated configuration, accepted for the enforced boundaries.
-- The Focus screen drives the timer engine: start, pause, resume, cancel (after a confirmation) and completion on the in-memory repository. Completion is reconciled when the app returns to the foreground.
+- The Focus screen drives the timer engine: start, pause, resume, cancel (after a confirmation) and completion, on the Room repository. If a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
 - Checks in this repository show that boundaries are declared and compile. They do not show the design is right for the product.
 
 ## Deferred
 
-`:core:designsystem`, Room persistence, Garden and History features, navigation between destinations, use cases, convention plugins, launcher icon.
+`:core:designsystem`, Garden and History features, navigation between destinations, use cases, convention plugins, launcher icon.
 
 ## Open questions and assumptions
 
@@ -118,9 +138,9 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 | Is there a minimum session length or a completed versus abandoned rule? | Not yet specified. No use case now |
 | Sync or backend? | None. Offline only |
 | Starting a session while one is active | The repository returns the active session unchanged, and the screen disables the Start button |
-| Timer transition rules | Accepted. Natural expiry credits a session with one completion. Cancel returns to Idle without credit, unless the deadline was already reached, in which case the session is completed and credited instead. Pause, resume and cancel carry the expected session id, checked in the same atomic step as the change, so a request for an earlier session cannot change a later one. Completion acknowledgement is owned by the repository (in memory for now), so recreating the screen does not replay a completion |
+| Timer transition rules | Accepted. Natural expiry credits a session with one completion. Cancel returns to Idle without credit, unless the deadline was already reached, in which case the session is completed and credited instead. Pause, resume and cancel carry the expected session id, checked in the same atomic step as the change, so a request for an earlier session cannot change a later one. Completion acknowledgement is owned by the repository and stored in the database, so neither recreating the screen nor restarting the process replays a completion |
 
-The scaffold branch is merged into the FG-02 branch. Its emulator job runs the instrumented tests there: a launch smoke test, a cancel confirmation test and a rotation test. Their results are recorded in the FG-02 verification record after the first CI run.
+The scaffold branch was merged into the FG-02 branch. The emulator job runs the instrumented tests there: a launch smoke test, a cancel confirmation test and a rotation test. Their results are recorded in the FG-02 verification record after the first CI run.
 
 ## Checks that show the structure holds
 
@@ -130,4 +150,9 @@ The scaffold branch is merged into the FG-02 branch. Its emulator job runs the i
 | Feature does not see data | No `project(":core:data")` in `feature/focus/build.gradle.kts` |
 | Data depends only on domain | Its only `project(...)` dependency is `:core:domain` |
 | Wiring works | `./gradlew :app:assembleDebug` succeeds and the app launches to the Focus screen |
-| Tests | `./gradlew :core:domain:test :core:data:test testDebugUnitTest` |
+| Room stays in `:core:data` | `.github/scripts/check-architecture.sh` fails if `:feature:focus` or `:core:domain` reference `androidx.room`, if `:app` declares or imports it, if the `:feature:focus` or `:app` compile classpath holds it, if `:core:data` exposes it with `api(...)`, or if a declaration in its `room` package is not `internal` |
+| The check itself works | `.github/scripts/test-check-architecture.sh` plants violations and expects the check to fail on each |
+| Tests | `./gradlew :core:domain:test testDebugUnitTest` for JVM tests, `./gradlew connectedDebugAndroidTest` for the `:app` and Room tests on an emulator |
+| Schema is committed | CI step "Check exported Room schema is committed" fails when the exported schema is missing, changed or not committed |
+
+What `check-architecture.sh` enforces automatically: the module dependency rules (domain has no project or Android, AndroidX, Hilt, Dagger or KSP dependency, data depends only on domain, feature depends on neither data nor app, nothing depends on app), Room confined to `:core:data` (sources, build files, compile classpaths, no `api(...)`), `internal` declarations in the Room package, and coverage of every module build file. Not enforced by it, kept by convention and tests: injected clocks and dispatchers, no wall clock timing, bindings only in `:app` (the script does not check where bindings live), stateless composables, and the use of the factory instead of constructing the repository.

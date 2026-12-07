@@ -12,8 +12,29 @@ object FocusTestTags {
     const val CANCEL = "focus_cancel"
     const val DONE = "focus_done"
 
+    /** The mm:ss remaining time text. The CI smoke script reads it. */
+    const val REMAINING = "focus_remaining"
+
     /** Text showing that a session is running or paused. */
     const val SESSION_STATUS = "focus_session_status"
+
+    /** The progress indicator shown until the first load finishes. */
+    const val LOADING = "focus_loading"
+
+    /** The message shown when the first load failed. */
+    const val ERROR = "focus_error"
+
+    /** The Retry button next to [ERROR]. */
+    const val RETRY = "focus_retry"
+
+    /** The message shown when a start, pause, resume, cancel or completion failed. */
+    const val OPERATION_ERROR = "focus_operation_error"
+
+    /** The notice that a restart ended the session. */
+    const val INTERRUPTED_NOTICE = "focus_interrupted_notice"
+
+    /** The button that dismisses [INTERRUPTED_NOTICE]. */
+    const val INTERRUPTED_DISMISS = "focus_interrupted_dismiss"
 
     /** The Discard session button in the cancel confirmation. */
     const val CONFIRM = "focus_cancel_confirm"

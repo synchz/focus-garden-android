@@ -1,20 +1,33 @@
 package org.synchz.focusgarden.core.domain
 
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * The session state machine as pure functions. Nothing here reads a clock: callers pass in a
  * reading of [Clock.elapsedRealtimeMillis], so every transition can be tested with a fake clock.
+ * Wall clock readings are passed in too, and are only copied into history fields.
  *
  * Transitions that are not allowed return null and leave the input unchanged.
  */
 object FocusRules {
 
-    /** A new running session that starts counting at [nowMillis]. */
-    fun start(id: Long, preset: FocusPreset, nowMillis: Long): ActiveSession = ActiveSession(
+    /**
+     * A new running session that starts counting at [nowMillis]. [startedAtEpochMillis] is the wall
+     * clock reading at this first start. It labels history and never affects the countdown.
+     */
+    fun start(
+        id: Long,
+        preset: FocusPreset,
+        nowMillis: Long,
+        startedAtEpochMillis: Long? = null,
+    ): ActiveSession = ActiveSession(
         id = id,
         preset = preset,
         status = SessionStatus.RUNNING,
         accumulatedElapsedMillis = 0L,
         lastResumeMillis = nowMillis,
+        startedAtEpochMillis = startedAtEpochMillis,
     )
 
     /**
@@ -60,13 +73,27 @@ object FocusRules {
     fun isExpired(session: ActiveSession, nowMillis: Long): Boolean =
         remainingMillis(session, nowMillis) <= 0L
 
-    /** The completion record for [session], or null while it still has time left. */
-    fun complete(session: ActiveSession, nowMillis: Long): CompletedSession? {
+    /**
+     * The completion record for [session], or null while it still has time left. The record is
+     * stamped with [recordedAtEpochMillis] and with the local date of that instant in [zone],
+     * computed here once. [nowMillis] decides only whether the session is complete.
+     */
+    fun complete(
+        session: ActiveSession,
+        nowMillis: Long,
+        recordedAtEpochMillis: Long,
+        zone: ZoneId,
+    ): CompletedSession? {
         if (!isExpired(session, nowMillis)) return null
         return CompletedSession(
             id = session.id,
             preset = session.preset,
             focusedMillis = session.plannedMillis,
+            plannedMillis = session.plannedMillis,
+            startedAtEpochMillis = session.startedAtEpochMillis,
+            recordedAtEpochMillis = recordedAtEpochMillis,
+            recordedLocalDate = Instant.ofEpochMilli(recordedAtEpochMillis).atZone(zone).toLocalDate(),
+            recordedZoneId = zone.id,
         )
     }
 }

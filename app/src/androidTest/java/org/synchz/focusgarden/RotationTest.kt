@@ -3,6 +3,8 @@ package org.synchz.focusgarden
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,7 +17,7 @@ import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /**
  * A running session survives rotation and activity recreation, and its controls stay reachable
- * in both orientations. The repository is an in-memory singleton, so every test ends in Idle.
+ * in both orientations. Every test ends in Idle.
  */
 class RotationTest {
 
@@ -30,6 +32,7 @@ class RotationTest {
 
     @Test
     fun sessionAndControlsSurviveRotationAndRecreation() {
+        awaitStartEnabled()
         composeRule.onNodeWithTag(FocusTestTags.START).performClick()
         awaitTag(FocusTestTags.SESSION_STATUS)
 
@@ -89,6 +92,12 @@ class RotationTest {
         composeRule.waitUntil(TIMEOUT_MILLIS) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
+
+    /** The screen shows Loading until the repository has read its data. Start is disabled until then. */
+    private fun awaitStartEnabled() = composeRule.waitUntil(TIMEOUT_MILLIS) {
+        composeRule.onAllNodes(hasTestTag(FocusTestTags.START) and isEnabled())
+            .fetchSemanticsNodes().isNotEmpty()
+    }
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
