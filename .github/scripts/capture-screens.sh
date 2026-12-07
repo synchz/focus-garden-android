@@ -20,6 +20,11 @@
 # Rotation is attempted up to 3 times. When the Start control is not on screen (for example at a font
 # scale of 2.0) up to 3 scroll gestures are tried before giving up.
 #
+# When the Start control or an orientation is not reached, diagnostics are written to
+# <label>-diag-<tag>.txt and .png (focused window, resumed activity, filtered logcat, head of the last UI
+# dump, screenshot) and named in the manifest. When the app is not the focused window, BACK is pressed
+# and the activity restarted, at most 2 rounds.
+#
 # A failed capture for one configuration is written to manifest.txt and the script continues. Each
 # screenshot is also checked against the orientation the configuration asks for (landscape wider than
 # tall, portrait taller than wide) and the manifest lists its pixel size. A configuration whose
@@ -52,6 +57,8 @@ ANIM_FILES=()
 SETTING_NOTE=""
 SETTING_BAD=""
 SCROLLS=0
+LAST_DUMP=""
+DIAG_FILES=""
 
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
@@ -186,6 +193,7 @@ dump_ui() {
   for attempt in 1 2 3 4 5; do
     if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 \
       && adb pull /sdcard/window_dump.xml "$target" >/dev/null 2>&1; then
+      LAST_DUMP="$target"
       return 0
     fi
     sleep 1
@@ -251,11 +259,56 @@ scroll_up() {
   adb shell input swipe "$x" "$y1" "$x" "$y2" 400
 }
 
+# collect_diag <tag>: writes $LABEL-diag-<tag>.txt (focused window, resumed activity, filtered logcat,
+# head of the latest UI dump) and $LABEL-diag-<tag>.png. Every command is tolerant. Sets DIAG_FILES to
+# the names of the files that exist, for the manifest.
+collect_diag() {
+  local tag="$1" txt png
+  txt="$OUT/$LABEL-diag-$tag.txt"
+  png="$OUT/$LABEL-diag-$tag.png"
+  {
+    echo "== dumpsys window (mCurrentFocus, mFocusedApp)"
+    adb shell dumpsys window 2>&1 | grep -E 'mCurrentFocus|mFocusedApp' || true
+    echo "== dumpsys activity activities (mResumedActivity, topResumedActivity)"
+    adb shell dumpsys activity activities 2>&1 | grep -E 'mResumedActivity|topResumedActivity' || true
+    echo "== logcat (filtered, last 80 lines)"
+    adb logcat -d -b main,crash,system -t 400 2>&1 \
+      | grep -E 'ANR|FATAL EXCEPTION|isn.t responding|has stopped|AndroidRuntime|org.synchz' \
+      | tail -n 80 || true
+    echo "== latest UI dump (${LAST_DUMP:-none}), first 40 lines"
+    if [ -n "$LAST_DUMP" ] && [ -f "$LAST_DUMP" ]; then head -n 40 "$LAST_DUMP" || true; fi
+  } > "$txt" 2>&1 || true
+  adb exec-out screencap -p > "$png" 2>/dev/null || true
+  [ -s "$png" ] || rm -f "$png"
+  DIAG_FILES="$(basename "$txt")"
+  if [ -f "$png" ]; then DIAG_FILES="$DIAG_FILES $(basename "$png")"; fi
+  log "diagnostics written: $DIAG_FILES"
+  return 0
+}
+
+# recover_foreground: when the window with focus is not the app (a system or ANR dialog, a crash dialog),
+# presses BACK once and starts the activity again, then waits 3 s. At most 2 rounds.
+recover_foreground() {
+  local n focus
+  for n in 1 2; do
+    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+    case "$focus" in
+      *"$PACKAGE"*) return 0 ;;
+    esac
+    log "NOTE: app is not the focused window (${focus:-no focus info}); BACK and restart, round $n of 2"
+    adb shell input keyevent KEYCODE_BACK || true
+    adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
+    sleep 3
+  done
+  return 0
+}
+
 # find_start <orientation> <dump>: waits for the Start control, then scrolls up to 3 times. Sets
 # SCROLLS to the number of gestures used.
 find_start() {
   local want="$1" dump="$2" n
   SCROLLS=0
+  recover_foreground
   if wait_for_node "$dump" "$TAG_START" 30; then return 0; fi
   for n in 1 2 3; do
     scroll_up "$want" || return 1
@@ -324,6 +377,7 @@ screenshot() {
 
 # Starts from a clean app state and the Focus screen on top.
 fresh_app() {
+  recover_foreground
   adb shell am force-stop "$PACKAGE"
   adb shell pm clear "$PACKAGE" >/dev/null
   adb shell am start -W -n "$ACTIVITY" >/dev/null
@@ -363,9 +417,14 @@ capture_config() {
   BAD_REASON=""
   if [ -n "$SETTING_BAD" ]; then ok=0; reason="$SETTING_BAD"; fi
   fresh_app
-  ensure_orientation "$want" || log "NOTE: $want not reached for $name"
+  if ! ensure_orientation "$want"; then
+    log "NOTE: $want not reached for $name"
+    collect_diag "$name-orientation"
+    note="$note; diag: $DIAG_FILES"
+  fi
   if ! find_start "$want" "$dump"; then
-    RESULTS+=("$name: FAILED (start control $TAG_START not found after $SCROLLS scroll gestures; settings: $note)")
+    collect_diag "$name-start"
+    RESULTS+=("$name: FAILED (start control $TAG_START not found after $SCROLLS scroll gestures; settings: $note; diag: $DIAG_FILES)")
     return 0
   fi
   if [ "$SCROLLS" -gt 0 ]; then note="$note; scrolled $SCROLLS times to reach Start"; fi
@@ -415,7 +474,8 @@ record_completed() {
   log "recording $video: animation scale $scale, size ${rec_size:-device default}"
   fresh_app
   if ! wait_for_node "$dump" "$TAG_START" 30; then
-    RESULTS+=("completed recording $suffix: WARNING no video, start control $TAG_START not found")
+    collect_diag "record-$suffix"
+    RESULTS+=("completed recording $suffix: WARNING no video, start control $TAG_START not found (diag: $DIAG_FILES)")
     set_anim 0
     return 0
   fi
@@ -480,7 +540,10 @@ set_rotation 1
 apply_display 2.0 no || true
 capture_config font2-landscape landscape
 reset_device
-wait_orientation portrait 15 || true
+if ! wait_orientation portrait 15; then
+  collect_diag "final-portrait"
+  RESULTS+=("final portrait wait: WARNING display did not return to portrait (diag: $DIAG_FILES)")
+fi
 
 # Recordings of a completed session: animations on, then the reduced motion path.
 record_completed animated 1 "animations on (animator_duration_scale 1)"
