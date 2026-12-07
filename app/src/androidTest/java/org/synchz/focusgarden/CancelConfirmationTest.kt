@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.feature.focus.FocusTestTags
@@ -23,10 +24,10 @@ class CancelConfirmationTest {
     @Test
     fun dismissingKeepsTheSessionAndConfirmingEndsIt() {
         awaitStartEnabled()
-        composeRule.onNodeWithTag(FocusTestTags.START).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
         awaitTag(FocusTestTags.CANCEL)
 
-        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performScrollTo().performClick()
         awaitTag(FocusTestTags.DISMISS)
         composeRule.onNodeWithTag(FocusTestTags.DISMISS).performClick()
         awaitTagGone(FocusTestTags.DISMISS)
@@ -34,7 +35,7 @@ class CancelConfirmationTest {
         composeRule.onNodeWithTag(FocusTestTags.CANCEL).assertIsDisplayed()
         composeRule.onNodeWithTag(FocusTestTags.START).assertDoesNotExist()
 
-        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performScrollTo().performClick()
         awaitTag(FocusTestTags.CONFIRM)
         composeRule.onNodeWithTag(FocusTestTags.CONFIRM).performClick()
         awaitTag(FocusTestTags.START)

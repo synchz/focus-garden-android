@@ -33,7 +33,7 @@ class RotationTest {
     @Test
     fun sessionAndControlsSurviveRotationAndRecreation() {
         awaitStartEnabled()
-        composeRule.onNodeWithTag(FocusTestTags.START).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
         awaitTag(FocusTestTags.SESSION_STATUS)
 
         requestOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)

@@ -54,7 +54,7 @@ class FocusScreenLayoutTest {
         show(TestStates.idle, events, size)
         allPresetsAreUsable()
         assertUsable(FocusTestTags.START)
-        composeRule.onNodeWithTag(FocusTestTags.START).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
         assertEquals(1, events.starts)
         composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_50)).performScrollTo().performClick()
         assertEquals(listOf(FocusPreset.MINUTES_50), events.presets)
@@ -65,8 +65,8 @@ class FocusScreenLayoutTest {
         show(TestStates.running(), events, size)
         assertUsable(FocusTestTags.PAUSE)
         assertUsable(FocusTestTags.CANCEL)
-        composeRule.onNodeWithTag(FocusTestTags.PAUSE).performClick()
-        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.PAUSE).performScrollTo().performClick()
+        composeRule.onNodeWithTag(FocusTestTags.CANCEL).performScrollTo().performClick()
         assertEquals(1, events.pauses)
         assertEquals(1, events.cancels)
     }
@@ -76,7 +76,7 @@ class FocusScreenLayoutTest {
         show(TestStates.paused(), events, size)
         assertUsable(FocusTestTags.RESUME)
         assertUsable(FocusTestTags.CANCEL)
-        composeRule.onNodeWithTag(FocusTestTags.RESUME).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.RESUME).performScrollTo().performClick()
         assertEquals(1, events.resumes)
     }
 
@@ -86,7 +86,7 @@ class FocusScreenLayoutTest {
         assertUsable(FocusTestTags.START)
         assertUsable(FocusTestTags.DONE)
         allPresetsAreUsable()
-        composeRule.onNodeWithTag(FocusTestTags.DONE).performClick()
+        composeRule.onNodeWithTag(FocusTestTags.DONE).performScrollTo().performClick()
         assertEquals(1, events.dones)
     }
 
