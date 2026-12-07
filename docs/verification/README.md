@@ -44,3 +44,4 @@ Approved by:
 ## Records
 
 - [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
+- [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)

@@ -5,7 +5,7 @@
 # Two layers:
 #   1. Static: project(...) dependencies and library aliases in each module's build file.
 #   2. Resolved: the :core:domain compile classpath must hold no android, androidx or
-#      com.google.dagger artifact. Needs Gradle; skipped with --static-only.
+#      com.google.dagger artifact, and the :feature:focus and :app compile classpath no androidx.room. Needs Gradle; skipped with --static-only.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -57,6 +57,37 @@ for file in "$domain" "$data" "$feature"; do
   fi
 done
 
+# Rule 5: Room stays inside :core:data. :feature:focus and :core:domain must not mention it in build
+# files or sources, and :app must not declare a Room library or plugin in its build file.
+for dir in feature/focus core/domain; do
+  if grep -rIE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room' \
+    --include='*.kt' --include='*.java' --include='*.kts' --include='*.xml' \
+    --exclude-dir=build "$dir" >/dev/null 2>&1; then
+    grep -rInE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room' \
+      --include='*.kt' --include='*.java' --include='*.kts' --include='*.xml' \
+      --exclude-dir=build "$dir" >&2 || true
+    fail "$dir references androidx.room (Room lives in :core:data only)"
+  fi
+done
+if code_lines "$app" | grep -qE 'androidx\.room|libs\.androidx\.room|plugins\.androidx\.room'; then
+  fail ":app build file references Room (the repository factory in :core:data hides it)"
+fi
+if grep -rIE 'import androidx\.room' --include='*.kt' --exclude-dir=build app/src >/dev/null 2>&1; then
+  fail ":app sources import androidx.room"
+fi
+
+# Room must stay an implementation detail of :core:data: no api(...) dependency on it.
+if code_lines "$data" | grep -E '(^|[^A-Za-z])api\(.*room' >/dev/null; then
+  fail ":core:data exposes Room with api(...); use implementation(...)"
+fi
+# Room types in :core:data are internal. A public declaration in the room package fails the check.
+if grep -rnE '^(public |open |abstract |data )*(class|interface|object) ' core/data/src/main/kotlin/org/synchz/focusgarden/core/data/room \
+  | grep -vE ':[0-9]+:internal ' >/dev/null 2>&1; then
+  grep -rnE '^(public |open |abstract |data )*(class|interface|object) ' core/data/src/main/kotlin/org/synchz/focusgarden/core/data/room \
+    | grep -vE ':[0-9]+:internal ' >&2 || true
+  fail "a Room declaration in :core:data is not internal"
+fi
+
 # Every module build file must be covered by a rule above.
 for file in $(find . -name build.gradle.kts -not -path './build/*' -not -path '*/build/*' | sed 's|^\./||' | sort); do
   case "$file" in
@@ -65,8 +96,13 @@ for file in $(find . -name build.gradle.kts -not -path './build/*' -not -path '*
   esac
 done
 
-# Resolved classpath check for :core:domain.
+# Resolved classpath checks. Need Gradle.
 if [ "${1:-}" != "--static-only" ]; then
+  for module in :feature:focus :app; do
+    if ./gradlew --quiet "${module}:dependencies" --configuration debugCompileClasspath | grep -q 'androidx\.room'; then
+      fail "$module compile classpath contains androidx.room"
+    fi
+  done
   classpath="$(./gradlew --quiet :core:domain:dependencies --configuration compileClasspath)"
   echo "$classpath"
   if echo "$classpath" | grep -E '(^|[^A-Za-z0-9_.-])(com\.android[.A-Za-z]*|android|androidx[.A-Za-z]*|com\.google\.dagger)[:.]' >/dev/null; then

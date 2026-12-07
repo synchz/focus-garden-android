@@ -41,7 +41,21 @@ jobs:
         run: .github/scripts/check-architecture.sh
 
       - name: Unit tests
-        run: ./gradlew :core:domain:test :core:data:test testDebugUnitTest
+        # :core:data is an Android library, so its unit tests run in testDebugUnitTest.
+        run: ./gradlew :core:domain:test testDebugUnitTest
+
+      # Room writes the schema JSON during the build. It must be committed with the change that
+      # alters the database. This step reports a missing or uncommitted export as a warning.
+      - name: Check exported Room schema is committed
+        run: |
+          if [ -z "$(find core/data/schemas -name '*.json' 2>/dev/null)" ]; then
+            echo "::warning::No Room schema JSON was exported under core/data/schemas"
+          elif [ -n "$(git status --porcelain -- core/data/schemas)" ]; then
+            echo "::warning::Exported Room schema differs from the committed one (or is not committed). Commit core/data/schemas."
+            git status --porcelain -- core/data/schemas
+          else
+            echo "Exported Room schema matches the committed files."
+          fi
 
       - name: Lint
         run: ./gradlew lintDebug
@@ -72,6 +86,7 @@ jobs:
             **/build/test-results/
             **/build/reports/lint-results-*.html
             **/build/reports/lint-results-*.xml
+            core/data/schemas/
           retention-days: 7
           if-no-files-found: warn
 
@@ -100,7 +115,7 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
       - name: Assemble debug APK and instrumented test APK
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest
 
       - name: Checksum the APK
         run: |
@@ -124,7 +139,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk launch-evidence
-            ./gradlew :app:connectedDebugAndroidTest
+            bash .github/scripts/process-death-smoke.sh launch-evidence/process-death
+            # The app tests and the Room tests both run even if one fails. The database is
+            # wiped first so a leftover session cannot change what the app tests see.
+            adb shell pm clear org.synchz.focusgarden
+            ./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
 
       - name: Upload launch evidence
         if: always()
@@ -135,5 +154,8 @@ jobs:
             launch-evidence/
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
+            core/data/build/reports/androidTests/
+            core/data/build/outputs/androidTest-results/
+            core/data/schemas/
           retention-days: 14
           if-no-files-found: warn
