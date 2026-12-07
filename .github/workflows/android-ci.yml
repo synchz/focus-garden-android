@@ -45,14 +45,17 @@ jobs:
         run: ./gradlew :core:domain:test testDebugUnitTest
 
       # Room writes the schema JSON during the build. It must be committed with the change that
-      # alters the database. This step reports a missing or uncommitted export as a warning.
+      # alters the database. This step fails the build if the export is missing, changed or
+      # not committed.
       - name: Check exported Room schema is committed
         run: |
           if [ -z "$(find core/data/schemas -name '*.json' 2>/dev/null)" ]; then
-            echo "::warning::No Room schema JSON was exported under core/data/schemas"
+            echo "::error::No Room schema JSON was exported under core/data/schemas"
+            exit 1
           elif [ -n "$(git status --porcelain -- core/data/schemas)" ]; then
-            echo "::warning::Exported Room schema differs from the committed one (or is not committed). Commit core/data/schemas."
+            echo "::error::Exported Room schema differs from the committed one (or is not committed). Commit core/data/schemas."
             git status --porcelain -- core/data/schemas
+            exit 1
           else
             echo "Exported Room schema matches the committed files."
           fi
