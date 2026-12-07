@@ -6,9 +6,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import org.synchz.focusgarden.core.data.InMemoryFocusSessionRepository
-import org.synchz.focusgarden.core.data.NanoTimeClock
 import org.synchz.focusgarden.core.domain.Clock
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.time.ElapsedRealtimeClock
 
 /**
  * The single place that connects domain contracts to their implementations.
@@ -20,7 +20,7 @@ object DataModule {
 
     @Provides
     @Singleton
-    fun provideClock(): Clock = NanoTimeClock()
+    fun provideClock(): Clock = ElapsedRealtimeClock()
 
     @Provides
     @Singleton

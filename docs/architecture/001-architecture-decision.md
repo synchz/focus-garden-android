@@ -48,8 +48,8 @@ Use a layered multi-module structure with four modules: `:app`, `:feature:focus`
 
 - Dependency injection: Hilt. Bindings use `@Provides` in `:app` because the implementations carry no annotations. The domain module carries no DI annotations. The ViewModel is annotated in `:feature:focus`, which is why that module applies Hilt and KSP.
 - First data source: `InMemoryFocusSessionRepository`, backed by a `MutableStateFlow`. Sessions are lost when the process ends.
-- Time: `Clock` in domain exposes monotonic elapsed milliseconds. `NanoTimeClock` in data implements it with `System.nanoTime()`.
-- Use cases: none yet. The only operations are plain repository calls, and a use case that forwards one call would add nothing. One is added when a rule appears (for example a minimum session length, or deciding completed versus abandoned).
+- Time: `Clock` in domain exposes monotonic elapsed milliseconds. `ElapsedRealtimeClock` in `:app` implements it with `SystemClock.elapsedRealtime()`, which keeps counting while the device sleeps. `NanoTimeClock` in data (`System.nanoTime()`) stays as a plain JVM implementation, but it is not bound in the app because it stops in deep sleep on Android.
+- Use cases: none yet. The only operations are plain repository calls, and a use case that forwards one call would add nothing. The session state machine is a set of pure functions, `FocusRules`, in `:core:domain`, and the repository applies them atomically, so no use case is needed for it. A use case is added when a rule appears that spans more than one repository.
 - Theme: `FocusGardenTheme` lives in `:app/ui/theme`.
 - Build files repeat `compileSdk`, `minSdk` and the JVM target 17 across the three Android and JVM module groups. Convention plugins are deferred until the duplication costs more than it clarifies.
 
@@ -89,7 +89,7 @@ All versions are declared in `gradle/libs.versions.toml`. Existence of each arti
 | androidx hilt-navigation-compose | 1.3.0 | Used for `hiltViewModel()` through its non-deprecated package |
 | kotlinx-coroutines | 1.10.2 | |
 | JUnit | 4.13.2 | |
-| androidx test runner, ext junit | 1.7.0, 1.3.0 | Pinned for the later instrumented-test change. No module uses them yet |
+| androidx test runner, ext junit | 1.7.0, 1.3.0 | Used by the instrumented tests in `:app` |
 | navigation-compose 2.9.8, Room 2.8.4 | not in the catalog | Verified to exist. Added by the change that first uses them (a second destination, and persistence) |
 
 Wrapper checksums (from services.gradle.org):
@@ -104,12 +104,12 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 - In-memory data is lost when the process ends. Room replaces the data module's implementation and the binding in `:app` later. Feature and domain code do not change.
 - `:core:data` becomes an Android library with KSP when Room arrives.
 - Four modules means four build files and some repeated configuration, accepted for the enforced boundaries.
-- The Focus screen starts and cancels a session record only. The countdown timer is separate work, so the screen says so.
+- The Focus screen drives the timer engine: start, pause, resume, cancel (after a confirmation) and completion on the in-memory repository. Completion is reconciled when the app returns to the foreground.
 - Checks in this repository show that boundaries are declared and compile. They do not show the design is right for the product.
 
 ## Deferred
 
-`:core:designsystem`, Room persistence, Garden and History features, navigation between destinations, use cases, convention plugins, instrumented tests, launcher icon.
+`:core:designsystem`, Room persistence, Garden and History features, navigation between destinations, use cases, convention plugins, launcher icon.
 
 ## Open questions and assumptions
 
@@ -118,6 +118,9 @@ Unproven until CI runs: that Hilt 2.57.2 runs under KSP 2.2.21-2.0.5 in this bui
 | Is there a minimum session length or a completed versus abandoned rule? | Not yet specified. No use case now |
 | Sync or backend? | None. Offline only |
 | Starting a session while one is active | The repository returns the active session unchanged, and the screen disables the Start button |
+| Timer transition rules | Accepted. Natural expiry credits a session with one completion. Cancel returns to Idle without credit, unless the deadline was already reached, in which case the session is completed and credited instead. Pause, resume and cancel carry the expected session id, checked in the same atomic step as the change, so a request for an earlier session cannot change a later one. Completion acknowledgement is owned by the repository (in memory for now), so recreating the screen does not replay a completion |
+
+The scaffold branch is merged into the FG-02 branch. Its emulator job runs the instrumented tests there: a launch smoke test, a cancel confirmation test and a rotation test. Their results are recorded in the FG-02 verification record after the first CI run.
 
 ## Checks that show the structure holds
 

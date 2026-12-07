@@ -13,7 +13,7 @@ import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /**
  * Launches the real application (real Hilt graph, in-memory repository) and walks the
- * Focus screen: idle, preset selected, session running, cancelled, idle again.
+ * Focus screen: idle, preset selected, session running, cancel confirmed, idle again.
  */
 class LaunchSmokeTest {
 
@@ -36,6 +36,10 @@ class LaunchSmokeTest {
         composeRule.onNodeWithTag(FocusTestTags.CANCEL).assertIsDisplayed()
 
         composeRule.onNodeWithTag(FocusTestTags.CANCEL).performClick()
+        composeRule.waitUntil(TIMEOUT_MILLIS) {
+            tagIsPresent(FocusTestTags.CONFIRM)
+        }
+        composeRule.onNodeWithTag(FocusTestTags.CONFIRM).performClick()
         composeRule.waitUntil(TIMEOUT_MILLIS) {
             tagIsPresent(FocusTestTags.START)
         }
