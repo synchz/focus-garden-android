@@ -168,3 +168,83 @@ jobs:
             core/data/schemas/
           retention-days: 14
           if-no-files-found: warn
+
+  # Before and after screenshots and a recording of a completed session, for the PR description.
+  # Cosmetic differences never fail the job. It fails only when the capture itself cannot run.
+  visual-evidence:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Build the base APK from the PR base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add ../base "$BASE_SHA"
+          (cd ../base && ./gradlew :app:assembleDebug)
+          mkdir -p visual-apks
+          cp ../base/app/build/outputs/apk/debug/app-debug.apk visual-apks/base-debug.apk
+
+      - name: Build the head APK
+        run: |
+          ./gradlew :app:assembleDebug
+          mkdir -p visual-apks
+          cp app/build/outputs/apk/debug/app-debug.apk visual-apks/head-debug.apk
+
+      - name: Capture before and after
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            bash .github/scripts/capture-screens.sh visual-apks/base-debug.apk before visual-evidence/before
+            bash .github/scripts/capture-screens.sh visual-apks/head-debug.apk after visual-evidence/after
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo '### Visual evidence'
+            echo
+            echo '| File | Size (bytes) |'
+            echo '|---|---|'
+            if [ -d visual-evidence ]; then
+              find visual-evidence -type f | sort | while read -r f; do
+                echo "| \`$f\` | $(stat -c %s "$f") |"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: focus-garden-visual-evidence
+          path: visual-evidence/
+          retention-days: 14
+          if-no-files-found: warn
