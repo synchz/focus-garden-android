@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="focus_title">Focus</string>
+    <string name="focus_choose_length">Choose a session length</string>
+    <string name="focus_preset_minutes">%1$d min</string>
+    <string name="focus_start">Start</string>
+    <string name="focus_cancel">Cancel session</string>
+    <string name="focus_session_started">Session started: %1$d min</string>
+    <string name="focus_timer_note">The countdown timer is not built yet.</string>
+</resources>
