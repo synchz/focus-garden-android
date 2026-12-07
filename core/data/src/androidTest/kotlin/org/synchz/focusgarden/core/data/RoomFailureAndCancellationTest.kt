@@ -110,6 +110,8 @@ class RoomFailureAndCancellationTest {
         assertTrue(repository.pauseSession(1) is RepositoryResult.Failed)
         assertTrue(repository.completeIfExpired() is RepositoryResult.Failed)
         assertTrue(repository.state.value.status is RepositoryStatus.Failed)
+        // Read the table directly only after the injected read failure is switched off.
+        dao.failReads = false
         assertNull(dao.activeSession())
     }
 

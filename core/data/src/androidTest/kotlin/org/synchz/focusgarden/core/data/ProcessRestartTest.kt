@@ -311,7 +311,10 @@ class ProcessRestartTest {
         val state = second.state.value
         assertEquals(before, state.completedSessions)
         assertEquals(listOf(a.id, b.id), state.completedSessions.map { it.id })
-        assertEquals(a.id, state.lastAcknowledgedCompletionId)
+        // Starting c put away the earlier completion b (the contract the start test in
+        // RoomFocusRepositoryTest checks), so b is acknowledged. The reboot must not change that.
+        assertEquals(b.id, state.lastAcknowledgedCompletionId)
+        assertEquals(first.state.value.lastAcknowledgedCompletionId, state.lastAcknowledgedCompletionId)
         assertEquals(c.id, state.interruptedSession?.sessionId)
         assertNull(state.activeSession)
         // The ids of earlier sessions are not reused.
