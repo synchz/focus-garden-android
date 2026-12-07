@@ -59,6 +59,8 @@ internal fun rememberCelebrationGrowth(
     onStarted: () -> Unit,
 ): () -> Float {
     var celebratedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Reduced motion is read when the animation starts (when this composition first sees the
+    // completion id). Changing the setting while the animation runs does not affect it.
     val play = CelebrationRules.shouldPlay(completionId, celebratedId, watchedSessionRun, reduceMotion)
     // Starts at 0 only when it will play. Otherwise the finished state shows from the first frame.
     val growth = remember(completionId) {

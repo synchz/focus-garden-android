@@ -29,6 +29,8 @@ class ContrastTest {
         ContrastCase("primary text on surface", { it.primary }, { it.surface }),
         ContrastCase("onSurface on dialog surfaceContainerHigh", { it.onSurface }, { it.surfaceContainerHigh }),
         ContrastCase("onSurfaceVariant on dialog surfaceContainerHigh", { it.onSurfaceVariant }, { it.surfaceContainerHigh }),
+        ContrastCase("primary (Keep going text button) on dialog surfaceContainerHigh", { it.primary }, { it.surfaceContainerHigh }),
+        ContrastCase("error text on dialog surfaceContainerHigh", { it.error }, { it.surfaceContainerHigh }),
         ContrastCase("onSecondaryContainer on selected chip", { it.onSecondaryContainer }, { it.secondaryContainer }),
         ContrastCase("inverseOnSurface on inverseSurface", { it.inverseOnSurface }, { it.inverseSurface }),
     )
@@ -37,6 +39,7 @@ class ContrastTest {
         ContrastCase("outline on surface", { it.outline }, { it.surface }),
         ContrastCase("ring progress (primary) on track (surfaceVariant)", { it.primary }, { it.surfaceVariant }),
         ContrastCase("ring completion (tertiary) on track (surfaceVariant)", { it.tertiary }, { it.surfaceVariant }),
+        ContrastCase("Discard session button (error) on dialog surfaceContainerHigh", { it.error }, { it.surfaceContainerHigh }),
         ContrastCase("selected chip border (primary) on surface", { it.primary }, { it.surface }),
     )
 

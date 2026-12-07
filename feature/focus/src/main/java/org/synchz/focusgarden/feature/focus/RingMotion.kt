@@ -2,7 +2,7 @@ package org.synchz.focusgarden.feature.focus
 
 /** Pure helpers for the ring animation. */
 internal object RingMotion {
-    /** How often the ViewModel publishes a new remaining time. Keep equal to its tick interval. */
+    /** How often the ViewModel publishes a new remaining time. Keep equal to its tick interval (`FocusViewModel.DEFAULT_TICK_INTERVAL_MILLIS`, checked by a unit test). */
     const val STEP_MILLIS = 1_000L
 
     /** Share of the session that is done, from 0 to 1. */

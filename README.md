@@ -23,9 +23,9 @@ The Focus screen:
 - The screen survives rotation and activity recreation, and has a landscape layout.
 - Time is measured with a monotonic clock (`SystemClock.elapsedRealtime()`), not wall-clock time.
 - Light and dark themes with fixed colors (no dynamic color), a defined type scale, and a launcher icon that adapts to the launcher shape and to themed icons.
-- The countdown ring moves smoothly between ticks and never moves backwards.
+- The countdown ring moves linearly between ticks while counting down (asserted by unit and Compose tests, not visually reviewed). Pausing can step the ring back by less than one tick.
 - When animations are switched off in the system settings, the ring updates in steps and nothing animates.
-- A short sprout animation plays once when a session completes. Rotation, recreation and a restart do not replay it.
+- A short sprout animation plays once when a session completes. Rotation, recreation and a restart do not replay it. The sprout animation is covered by tests and a CI recording, but not visually reviewed.
 - Screen reader support: the ring reads the remaining time in words (updated once a minute while counting down), headings, selected state on the length choices, and one announced status line.
 - The layout is built to keep every control usable at 200% font scale in portrait and landscape: controls wrap, the screen scrolls, and touch targets are at least 48dp. This is covered by Compose tests that run in CI, not yet by a device or TalkBack run.
 

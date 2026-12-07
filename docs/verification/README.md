@@ -4,7 +4,7 @@ Every PR that changes code, build files, CI or schemas adds one record here, nam
 
 ## Documentation-only PRs
 
-A PR that changes only documentation (Markdown files and nothing that is built, tested or run) needs no record. Its description states that no code changed and links the CI run. If a PR touches any code, build file, CI file or schema, even one line, it needs a record.
+A PR that changes only documentation (Markdown files and nothing that is built, tested or run) needs no record. Its description states that no code changed and links the CI run. If a PR touches any code, build file, CI file or schema, even one line, it needs a record. When in doubt, add a record.
 
 ## Evidence levels
 

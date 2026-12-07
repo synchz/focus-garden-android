@@ -170,7 +170,8 @@ jobs:
           if-no-files-found: warn
 
   # Before and after screenshots and a recording of a completed session, for the PR description.
-  # Cosmetic differences never fail the job. It fails only when the capture itself cannot run.
+  # Cosmetic differences never fail the job. It fails when the capture cannot run or when a screenshot
+  # configuration is marked FAILED in a manifest. Problems with the completed recordings are warnings.
   visual-evidence:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -238,7 +239,44 @@ jobs:
                 echo "| \`$f\` | $(stat -c %s "$f") |"
               done
             fi
+            for m in visual-evidence/before/manifest.txt visual-evidence/after/manifest.txt; do
+              echo
+              echo "#### \`$m\`"
+              echo
+              if [ -f "$m" ]; then
+                echo '```'
+                cat "$m"
+                echo '```'
+              else
+                echo 'manifest not found (the capture did not finish)'
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
+          for m in visual-evidence/before/manifest.txt visual-evidence/after/manifest.txt; do
+            [ -f "$m" ] || { echo "::warning::$m not found"; continue; }
+            grep -iE 'FAILED|not detected|WARNING' "$m" | while read -r line; do
+              echo "::warning file=$m::$line"
+            done || true
+          done
+
+      - name: Fail when a screenshot configuration failed
+        if: always()
+        run: |
+          status=0
+          for m in visual-evidence/before/manifest.txt visual-evidence/after/manifest.txt; do
+            if [ ! -f "$m" ]; then
+              echo "::error::$m not found"
+              status=1
+              continue
+            fi
+            # Recording lines start with "completed recording" and stay warnings.
+            if grep -E '^  - ' "$m" | grep -v 'completed recording' | grep -q 'FAILED'; then
+              echo "::error::$m has a FAILED screenshot configuration"
+              grep -E '^  - ' "$m" | grep -v 'completed recording' | grep 'FAILED' || true
+              status=1
+            fi
+          done
+          exit "$status"
 
       - name: Upload visual evidence
         if: always()

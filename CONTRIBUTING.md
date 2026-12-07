@@ -26,7 +26,7 @@ Each numbered step is one PR. Keep a PR focused on its step.
 
 ## Verification record
 
-Every PR that changes code, build files, CI or schemas adds a record under `docs/verification/`, named after the step, for example `FG-00-project-bootstrap.md`. Use the template in `docs/verification/README.md`. A PR that changes only documentation needs no record: its description states that no code changed and links the CI run.
+Every PR that changes code, build files, CI or schemas adds a record under `docs/verification/`, named after the step, for example `FG-00-project-bootstrap.md`. Use the template in `docs/verification/README.md`. A PR that changes only documentation needs no record: its description states that no code changed and links the CI run. When in doubt, add a record.
 
 ## Reporting checks
 

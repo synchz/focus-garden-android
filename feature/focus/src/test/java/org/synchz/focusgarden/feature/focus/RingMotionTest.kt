@@ -15,6 +15,11 @@ class RingMotionTest {
     }
 
     @Test
+    fun stepMatchesTheViewModelTickInterval() {
+        assertEquals(FocusViewModel.DEFAULT_TICK_INTERVAL_MILLIS, RingMotion.STEP_MILLIS)
+    }
+
+    @Test
     fun progressIsClampedAndSafeForEmptySession() {
         assertEquals(0f, RingMotion.progressAt(10L, 0L), 0f)
         assertEquals(1f, RingMotion.progressAt(-5L, total), 0f)

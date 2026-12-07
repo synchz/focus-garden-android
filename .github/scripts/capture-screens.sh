@@ -4,12 +4,21 @@
 # Usage: capture-screens.sh <apk> <label> <outdir>
 #
 # Installs the APK, then for each configuration takes a screenshot of the idle Focus screen and of a
-# running session, and finally records a completed one minute session as a video. Files are named
-# <label>-<config>-<state>.png and <label>-completed.mp4 in <outdir>.
+# running session, and finally records a completed one minute session twice as a video: once with
+# animations on (<label>-completed-animated.mp4) and once with animator_duration_scale 0, the reduced
+# motion path (<label>-completed-reduced-motion.mp4). Screenshots are named
+# <label>-<config>-<state>.png and are taken with animations off. The manifest says per file which
+# animation mode it shows. The animation scales are set to 0 again at the end and in the exit trap.
+#
+# Display settings (font scale, night mode) are read back after setting them and the read-back values
+# are written to the manifest. A configuration whose settings do not match is marked FAILED.
 #
 # The script only relies on test tags that exist in older builds too: focus_start, focus_cancel,
 # focus_cancel_confirm, focus_session_status and the presets focus_preset_*. The completed screen is
 # recognised by the tag focus_done or by the text "Session complete".
+#
+# Rotation is attempted up to 3 times. When the Start control is not on screen (for example at a font
+# scale of 2.0) up to 3 scroll gestures are tried before giving up.
 #
 # A failed capture for one configuration is written to manifest.txt and the script continues. Each
 # screenshot is also checked against the orientation the configuration asks for (landscape wider than
@@ -38,6 +47,11 @@ TAG_PRESET_ONE_MINUTE="focus_preset_MINUTES_1"
 DONE_TEXT="Session complete"
 POLL_SECONDS=100
 FALLBACK_WAIT_SECONDS=70
+RECORD_TIME_LIMIT=180
+ANIM_FILES=()
+SETTING_NOTE=""
+SETTING_BAD=""
+SCROLLS=0
 
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
@@ -54,8 +68,18 @@ reset_device() {
   adb shell settings put system accelerometer_rotation 1 || true
   adb shell settings put system user_rotation 0 || true
   adb shell cmd uimode night no || true
+  set_anim 0
 }
 trap reset_device EXIT
+
+# set_anim <scale>: sets the three global animation scales. The emulator runner turns them off for the
+# whole job, so callers put them back to 0 afterwards.
+set_anim() {
+  local s="$1" k
+  for k in animator_duration_scale transition_animation_scale window_animation_scale; do
+    adb shell settings put global "$k" "$s" || true
+  done
+}
 
 # Runs an adb shell command and succeeds only when it exits 0 and prints no error text.
 try_shell() {
@@ -96,6 +120,26 @@ for node in root.iter("node"):
         print(x2 - x1, y2 - y1)
         break
 PY
+}
+
+# ensure_orientation <portrait|landscape>: portrait waits up to 15 s. Landscape makes up to 3 attempts,
+# each toggling wm user-rotation free then lock 1, bringing the app to the foreground and waiting up to
+# 15 s. Returns 1 when the orientation was not reached.
+ensure_orientation() {
+  local want="$1" attempt
+  if [ "$want" = portrait ]; then wait_orientation portrait 15; return; fi
+  for attempt in 1 2 3; do
+    adb shell wm user-rotation free >/dev/null 2>&1 || adb shell cmd window user-rotation free >/dev/null 2>&1 || true
+    sleep 1
+    set_rotation 1
+    adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
+    if wait_orientation landscape 15; then
+      log "landscape reached on attempt $attempt"
+      return 0
+    fi
+    log "NOTE: landscape attempt $attempt of 3 failed"
+  done
+  return 1
 }
 
 # wait_orientation <portrait|landscape> [seconds]: polls until the display has that orientation, using
@@ -151,7 +195,7 @@ dump_ui() {
 
 # Prints "x y" for the centre of the node whose resource-id is $2 in dump $1, or nothing.
 node_center() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import re, sys
 import xml.etree.ElementTree as ET
 path, rid = sys.argv[1], sys.argv[2]
@@ -171,7 +215,7 @@ PY
 
 # Succeeds when some node in dump $1 has text containing $2.
 has_text() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 path, needle = sys.argv[1], sys.argv[2]
@@ -184,6 +228,68 @@ PY
 }
 
 has_node() { [ -n "$(node_center "$1" "$2")" ]; }
+
+# Prints "width height" of the physical display from wm size (the last NxM printed, so an override wins).
+physical_size() {
+  adb shell wm size 2>/dev/null | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr 'x' ' ' || true
+}
+
+# scroll_up <portrait|landscape>: one swipe up in the middle of the screen (right half in landscape).
+scroll_up() {
+  local want="$1" size pw ph w h x y1 y2
+  size="$(physical_size)"
+  [ -n "$size" ] || { log "NOTE: wm size unavailable, cannot scroll"; return 1; }
+  read -r pw ph <<< "$size"
+  if [ "$want" = landscape ]; then
+    w=$(( pw > ph ? pw : ph )); h=$(( pw > ph ? ph : pw )); x=$((w * 3 / 4))
+  else
+    w=$(( pw < ph ? pw : ph )); h=$(( pw < ph ? ph : pw )); x=$((w / 2))
+  fi
+  y1=$((h * 3 / 4))
+  y2=$((h / 4))
+  log "scroll gesture: swipe $x $y1 $x $y2"
+  adb shell input swipe "$x" "$y1" "$x" "$y2" 400
+}
+
+# find_start <orientation> <dump>: waits for the Start control, then scrolls up to 3 times. Sets
+# SCROLLS to the number of gestures used.
+find_start() {
+  local want="$1" dump="$2" n
+  SCROLLS=0
+  if wait_for_node "$dump" "$TAG_START" 30; then return 0; fi
+  for n in 1 2 3; do
+    scroll_up "$want" || return 1
+    SCROLLS=$n
+    sleep 1
+    if dump_ui "$dump" && has_node "$dump" "$TAG_START"; then return 0; fi
+  done
+  return 1
+}
+
+# apply_display <font_scale> <night yes|no>: sets font scale and night mode, reads both back and retries
+# once. Sets SETTING_NOTE to the read-back values and SETTING_BAD to a reason when they do not match.
+apply_display() {
+  local font="$1" night="$2" attempt got_font got_night want_f got_f
+  want_f="$(printf '%.2f' "$font")"
+  for attempt in 1 2; do
+    adb shell settings put system font_scale "$font" || true
+    adb shell cmd uimode night "$night" || true
+    sleep 1
+    got_font="$(adb shell settings get system font_scale 2>/dev/null | tr -d '\r' || true)"
+    got_night="$(adb shell cmd uimode night 2>/dev/null | tr -d '\r' | grep -io 'night mode: *[a-z]*' | head -1 | sed 's/.*: *//' | tr 'A-Z' 'a-z' || true)"
+    SETTING_NOTE="font_scale=${got_font:-unreadable} night=${got_night:-unreadable}"
+    SETTING_BAD=""
+    got_f="$(printf '%.2f' "${got_font:-x}" 2>/dev/null || echo bad)"
+    if [ "$got_f" != "$want_f" ]; then
+      SETTING_BAD="font_scale read back as ${got_font:-unreadable}, expected $font"
+    elif [ "$got_night" != "$night" ]; then
+      SETTING_BAD="night mode read back as ${got_night:-unreadable}, expected $night"
+    fi
+    if [ -z "$SETTING_BAD" ]; then return 0; fi
+    log "NOTE: attempt $attempt: $SETTING_BAD"
+  done
+  return 1
+}
 
 # Waits up to $3 seconds for resource-id $2 to appear. Leaves the latest dump in $1.
 wait_for_node() {
@@ -209,6 +315,7 @@ screenshot() {
   local name="$1"
   if adb exec-out screencap -p > "$OUT/$LABEL-$name.png" && [ -s "$OUT/$LABEL-$name.png" ]; then
     SHOTS=$((SHOTS + 1))
+    ANIM_FILES+=("$LABEL-$name.png: animations off (animator_duration_scale 0, reduced motion path)")
     return 0
   fi
   rm -f "$OUT/$LABEL-$name.png"
@@ -250,15 +357,18 @@ check_shot() {
 
 # capture_config <name> <portrait|landscape>: idle and running screenshots in the current device settings.
 capture_config() {
-  local name="$1" want="$2" dump="$WORK/$1.xml" ok=1 reason=""
+  local name="$1" want="$2" dump="$WORK/$1.xml" ok=1 reason="" note
+  note="${SETTING_NOTE:-no read-back}"
   SIZES=()
   BAD_REASON=""
+  if [ -n "$SETTING_BAD" ]; then ok=0; reason="$SETTING_BAD"; fi
   fresh_app
-  wait_orientation "$want" 15 || true
-  if ! wait_for_node "$dump" "$TAG_START" 30; then
-    RESULTS+=("$name: FAILED (start control $TAG_START not found)")
+  ensure_orientation "$want" || log "NOTE: $want not reached for $name"
+  if ! find_start "$want" "$dump"; then
+    RESULTS+=("$name: FAILED (start control $TAG_START not found after $SCROLLS scroll gestures; settings: $note)")
     return 0
   fi
+  if [ "$SCROLLS" -gt 0 ]; then note="$note; scrolled $SCROLLS times to reach Start"; fi
   sleep 1
   if screenshot "$name-idle"; then
     check_shot "$name" "$want" "$name-idle" || { ok=0; reason="$BAD_REASON"; }
@@ -280,50 +390,46 @@ capture_config() {
     RESULTS+=("$name running: FAILED (session did not start)")
   fi
   if [ -n "$reason" ]; then
-    RESULTS+=("$name: FAILED ($reason; $want expected; ${SIZES[*]:-no sizes})")
+    RESULTS+=("$name: FAILED ($reason; $want expected; ${SIZES[*]:-no sizes}; settings: $note)")
   elif [ "$ok" -eq 1 ]; then
-    RESULTS+=("$name: ok ($want, ${SIZES[*]})")
+    RESULTS+=("$name: ok ($want, ${SIZES[*]}; settings: $note)")
   fi
 }
 
 # ---- run ----
 
-adb shell pm clear "$PACKAGE" >/dev/null 2>&1 || true
-adb install -r "$APK" >/dev/null
-log "installed $APK as $LABEL"
-set_rotation 0
-adb shell cmd uimode night no
-adb shell settings put system font_scale 1.0
-
-capture_config light portrait
-
-adb shell cmd uimode night yes
-capture_config dark portrait
-adb shell cmd uimode night no
-
-adb shell settings put system font_scale 2.0
-capture_config font2 portrait
-set_rotation 1
-wait_orientation landscape 15 || true
-capture_config font2-landscape landscape
-reset_device
-wait_orientation portrait 15 || true
-
-# Recording of a completed session.
-VIDEO="$LABEL-completed.mp4"
-fresh_app
-if wait_for_node "$WORK/rec.xml" "$TAG_START" 30; then
-  adb shell rm -f "/sdcard/$VIDEO"
-  adb shell screenrecord --time-limit 90 --size 540x1170 "/sdcard/$VIDEO" &
+# record_completed <suffix> <scale> <description>: records a completed one minute session with the given
+# animation scale to $LABEL-completed-<suffix>.mp4. Problems here are warnings, never FAILED.
+record_completed() {
+  local suffix="$1" scale="$2" desc="$3" video="$LABEL-completed-$1.mp4"
+  local size pw ph rw rh rec_size="" done_seen=0 i REC_PID
+  local dump="$WORK/rec-$suffix.xml" poll="$WORK/rec-poll-$suffix.xml"
+  set_anim "$scale"
+  size="$(physical_size)"
+  if [ -n "$size" ]; then
+    read -r pw ph <<< "$size"
+    rw=$(( pw / 4 * 2 ))
+    rh=$(( ph / 4 * 2 ))
+    rec_size="--size ${rw}x${rh}"
+  fi
+  log "recording $video: animation scale $scale, size ${rec_size:-device default}"
+  fresh_app
+  if ! wait_for_node "$dump" "$TAG_START" 30; then
+    RESULTS+=("completed recording $suffix: WARNING no video, start control $TAG_START not found")
+    set_anim 0
+    return 0
+  fi
+  adb shell rm -f "/sdcard/$video"
+  # shellcheck disable=SC2086
+  adb shell screenrecord --time-limit "$RECORD_TIME_LIMIT" $rec_size "/sdcard/$video" &
   REC_PID=$!
   sleep 2
-  tap_node "$WORK/rec.xml" "$TAG_PRESET_ONE_MINUTE" || log "NOTE: 1 minute preset not found, using the default preset"
+  tap_node "$dump" "$TAG_PRESET_ONE_MINUTE" || log "NOTE: 1 minute preset not found, using the default preset"
   sleep 1
-  dump_ui "$WORK/rec.xml" || true
-  if tap_node "$WORK/rec.xml" "$TAG_START"; then
-    done_seen=0
+  dump_ui "$dump" || true
+  if tap_node "$dump" "$TAG_START"; then
     for ((i = 0; i < POLL_SECONDS; i++)); do
-      if dump_ui "$WORK/rec-poll.xml" && { has_node "$WORK/rec-poll.xml" "$TAG_DONE" || has_text "$WORK/rec-poll.xml" "$DONE_TEXT"; }; then
+      if dump_ui "$poll" && { has_node "$poll" "$TAG_DONE" || has_text "$poll" "$DONE_TEXT"; }; then
         done_seen=1
         break
       fi
@@ -337,24 +443,48 @@ if wait_for_node "$WORK/rec.xml" "$TAG_START" 30; then
     adb shell pkill -2 screenrecord || true
     wait "$REC_PID" || true
     sleep 2
-    if adb pull "/sdcard/$VIDEO" "$OUT/$VIDEO" >/dev/null 2>&1 && [ -s "$OUT/$VIDEO" ]; then
+    if adb pull "/sdcard/$video" "$OUT/$video" >/dev/null 2>&1 && [ -s "$OUT/$video" ]; then
       if [ "$done_seen" -eq 1 ]; then
-        RESULTS+=("completed recording: ok (completed state detected)")
+        RESULTS+=("completed recording $suffix: ok ($desc; completed state detected)")
       else
-        RESULTS+=("completed recording: ok (completed state not detected, fixed wait used)")
+        RESULTS+=("completed recording $suffix: WARNING completed state NOT detected, not ok ($desc; fixed wait used)")
       fi
+      ANIM_FILES+=("$video: $desc")
     else
-      rm -f "$OUT/$VIDEO"
-      RESULTS+=("completed recording: FAILED (could not pull the video)")
+      RESULTS+=("completed recording $suffix: WARNING could not pull the video")
     fi
   else
     adb shell pkill -2 screenrecord || true
     wait "$REC_PID" || true
-    RESULTS+=("completed recording: FAILED (session did not start)")
+    RESULTS+=("completed recording $suffix: WARNING session did not start")
   fi
-else
-  RESULTS+=("completed recording: FAILED (start control $TAG_START not found)")
-fi
+  set_anim 0
+}
+
+adb shell pm clear "$PACKAGE" >/dev/null 2>&1 || true
+adb install -r "$APK" >/dev/null
+log "installed $APK as $LABEL"
+set_anim 0
+set_rotation 0
+
+apply_display 1.0 no || true
+capture_config light portrait
+
+apply_display 1.0 yes || true
+capture_config dark portrait
+
+apply_display 2.0 no || true
+capture_config font2 portrait
+
+set_rotation 1
+apply_display 2.0 no || true
+capture_config font2-landscape landscape
+reset_device
+wait_orientation portrait 15 || true
+
+# Recordings of a completed session: animations on, then the reduced motion path.
+record_completed animated 1 "animations on (animator_duration_scale 1)"
+record_completed reduced-motion 0 "animations off (animator_duration_scale 0, reduced motion path)"
 
 {
   echo "label: $LABEL"
@@ -365,6 +495,10 @@ fi
   echo "configurations: light, dark, font2 (font scale 2.0, light), font2-landscape (font scale 2.0, landscape)"
   echo "screenshots produced: $SHOTS"
   echo "each configuration is checked: portrait must be taller than wide, landscape wider than tall"
+  echo "font scale and night mode are read back (settings get, cmd uimode night) and listed per result"
+  echo "recording lines start with 'completed recording'; their problems are WARNING, not FAILED"
+  echo "animation mode per file:"
+  for a in "${ANIM_FILES[@]}"; do echo "  - $a"; done
   echo "results:"
   for r in "${RESULTS[@]}"; do echo "  - $r"; done
 } > "$OUT/manifest.txt"

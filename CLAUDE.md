@@ -7,7 +7,7 @@ Focus Garden is an offline-first Android app (Kotlin, Jetpack Compose) that turn
 - Application ID: `org.synchz.focusgarden`
 - Min SDK 26, target SDK 36, compile SDK 36, JDK 17
 
-Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a smooth countdown ring, a reduced motion fallback, a one time completion animation, accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: Garden, History, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
+Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a countdown ring that moves linearly between ticks (asserted by unit and Compose tests, not visually reviewed; pausing can step it back by less than one tick), a reduced motion fallback, a one time completion animation (covered by tests and a CI recording, not visually reviewed), accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: Garden, History, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
 
 ## Modules
 
@@ -81,7 +81,7 @@ See `CONTRIBUTING.md`.
 
 ## Verification rule
 
-Every PR that changes code, build files, CI or schemas adds a record `docs/verification/FG-NN-short-name.md` (template in `docs/verification/README.md`). A PR that changes only documentation needs no record: its description states that no code changed and links the CI run. Report a check as passed only with its command and result. A check that did not run is "not run", with the reason. Never commit raw session transcripts or personal configuration such as `.claude/settings.local.json`.
+Every PR that changes code, build files, CI or schemas adds a record `docs/verification/FG-NN-short-name.md` (template in `docs/verification/README.md`). A PR that changes only documentation needs no record: its description states that no code changed and links the CI run. When in doubt, add a record. Report a check as passed only with its command and result. A check that did not run is "not run", with the reason. Never commit raw session transcripts or personal configuration such as `.claude/settings.local.json`.
 
 ## Android toolkit assets
 
