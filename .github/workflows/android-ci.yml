@@ -20,23 +20,25 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "17"
 
       # Also validates the Gradle wrapper jar.
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
       - name: List modules
         run: ./gradlew projects
 
-      - name: Domain compile classpath
-        run: ./gradlew :core:domain:dependencies --configuration compileClasspath
+      - name: Check architecture boundaries
+        run: .github/scripts/check-architecture.sh
 
       - name: Unit tests
         run: ./gradlew :core:domain:test :core:data:test testDebugUnitTest
@@ -52,7 +54,7 @@ jobs:
         run: sha256sum app-debug.apk | tee app-debug.apk.sha256
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: focus-garden-debug-apk
           path: |
@@ -62,7 +64,7 @@ jobs:
 
       - name: Upload test and lint reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: focus-garden-reports
           path: |
@@ -71,4 +73,67 @@ jobs:
             **/build/reports/lint-results-*.html
             **/build/reports/lint-results-*.xml
           retention-days: 7
+          if-no-files-found: warn
+
+  emulator-launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Assemble debug APK and instrumented test APK
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Checksum the APK
+        run: |
+          mkdir -p launch-evidence
+          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee launch-evidence/app-debug.apk.sha256
+          {
+            echo '### Debug APK SHA-256'
+            echo '```'
+            cat launch-evidence/app-debug.apk.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Launch smoke check and instrumented tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk launch-evidence
+            ./gradlew :app:connectedDebugAndroidTest
+
+      - name: Upload launch evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: focus-garden-emulator-launch
+          path: |
+            launch-evidence/
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          retention-days: 14
           if-no-files-found: warn

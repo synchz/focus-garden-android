@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusSession
+
+/** Test tags for the Focus screen, shared with instrumented tests. */
+object FocusTestTags {
+    const val TITLE = "focus_title"
+    const val START = "focus_start"
+    const val CANCEL = "focus_cancel"
+    const val SESSION_STATUS = "focus_session_status"
+
+    fun preset(preset: FocusPreset): String = "focus_preset_${preset.name}"
+}
 
 /** Entry point for the Focus feature. Obtains the ViewModel and collects its state. */
 @Composable
@@ -58,6 +69,7 @@ fun FocusScreen(
             Text(
                 text = stringResource(R.string.focus_title),
                 style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.testTag(FocusTestTags.TITLE),
             )
             Text(
                 text = stringResource(R.string.focus_choose_length),
@@ -66,6 +78,7 @@ fun FocusScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.presets.forEach { preset ->
                     FilterChip(
+                        modifier = Modifier.testTag(FocusTestTags.preset(preset)),
                         selected = preset == state.selectedPreset,
                         onClick = { onPresetSelected(preset) },
                         enabled = state.canStart,
@@ -77,19 +90,26 @@ fun FocusScreen(
             }
             val active = state.activeSession
             if (active == null) {
-                Button(onClick = onStartClicked) {
+                Button(
+                    onClick = onStartClicked,
+                    modifier = Modifier.testTag(FocusTestTags.START),
+                ) {
                     Text(stringResource(R.string.focus_start))
                 }
             } else {
                 Text(
                     text = stringResource(R.string.focus_session_started, active.preset.minutes),
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.testTag(FocusTestTags.SESSION_STATUS),
                 )
                 Text(
                     text = stringResource(R.string.focus_timer_note),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedButton(onClick = onCancelClicked) {
+                OutlinedButton(
+                    onClick = onCancelClicked,
+                    modifier = Modifier.testTag(FocusTestTags.CANCEL),
+                ) {
                     Text(stringResource(R.string.focus_cancel))
                 }
             }

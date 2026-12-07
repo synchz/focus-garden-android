@@ -1,5 +1,9 @@
 package org.synchz.focusgarden.feature.focus
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +49,7 @@ class FocusViewModelTest {
     }
 
     private val repository = FakeFocusSessionRepository()
+    private val viewModelStore = ViewModelStore()
 
     @Before
     fun setUp() {
@@ -53,16 +58,20 @@ class FocusViewModelTest {
 
     @After
     fun tearDown() {
+        // Clearing the store cancels viewModelScope, so no coroutine outlives its test.
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
     /**
-     * Creates the ViewModel and keeps its state flow subscribed for the duration of the test.
+     * Creates the ViewModel through a [ViewModelStore], which [tearDown] clears, and keeps its
+     * state flow subscribed for the duration of the test.
      * The state uses WhileSubscribed, so without a collector its value stays at the initial state.
      * The collector runs on an unconfined dispatcher so it is active before the first assertion.
      */
     private fun TestScope.createViewModel(): FocusViewModel {
-        val viewModel = FocusViewModel(repository)
+        val factory = viewModelFactory { initializer { FocusViewModel(repository) } }
+        val viewModel = ViewModelProvider(viewModelStore, factory)[FocusViewModel::class.java]
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
         }
