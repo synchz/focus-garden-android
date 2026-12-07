@@ -3,55 +3,71 @@ package org.synchz.focusgarden.core.data.room
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.synchz.focusgarden.core.domain.ActiveSession
-import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.ResumeAnchor
-import org.synchz.focusgarden.core.domain.SessionStatus
 
 /**
  * The one running or paused session. The table never holds more than one row: the primary key is
- * the constant [SLOT], so an insert replaces the previous row.
+ * the constant [SLOT], an insert replaces the previous row, and database triggers (see
+ * [FocusDatabase]) reject every other slot value. Build rows with [from], which sets the slot.
  *
- * The three `lastResume` columns are the clock readings taken when the session last started or
- * resumed. They let a restarted process work out how much running time has passed, see
- * [org.synchz.focusgarden.core.domain.RestoreTiming].
+ * [lastResumeElapsedRealtimeMillis] and [lastResumeBootId] are the readings taken when the row was
+ * written. They let a restarted process confirm the same boot and work out how much running time
+ * has passed, see [org.synchz.focusgarden.core.domain.RestoreTiming]. No wall clock reading is
+ * stored for timing.
+ *
+ * @property preset Stable preset code, see [StoredCodes].
+ * @property status Stable status code, see [StoredCodes].
+ * @property lastResumeBootId Boot identity when the row was written, or null when the device did not
+ * report one.
+ * @property startedAtEpochMillis Wall clock at the first start. Null for a row migrated from
+ * database version 1, which did not store it.
  */
 @Entity(tableName = "active_session")
 internal data class ActiveSessionEntity(
-    @PrimaryKey val slot: Int = SLOT,
+    @PrimaryKey val slot: Int,
     val sessionId: Long,
-    val preset: String,
-    val status: String,
+    val preset: Int,
+    val status: Int,
     val accumulatedElapsedMillis: Long,
     val lastResumeElapsedRealtimeMillis: Long,
-    val lastResumeWallClockMillis: Long,
-    /** Boot identity at the last resume, or null when the device did not report one. */
     val lastResumeBootId: Long?,
+    val startedAtEpochMillis: Long?,
 ) {
-    fun toDomain(): ActiveSession = ActiveSession(
-        id = sessionId,
-        preset = FocusPreset.valueOf(preset),
-        status = SessionStatus.valueOf(status),
-        accumulatedElapsedMillis = accumulatedElapsedMillis,
-        lastResumeMillis = lastResumeElapsedRealtimeMillis,
-    )
+    /** The session, or null when a code is unknown or a value is impossible for this version. */
+    fun toDomainOrNull(): ActiveSession? {
+        val presetValue = StoredCodes.presetOrNull(preset) ?: return null
+        val statusValue = StoredCodes.statusOrNull(status) ?: return null
+        val session = ActiveSession(
+            id = sessionId,
+            preset = presetValue,
+            status = statusValue,
+            accumulatedElapsedMillis = accumulatedElapsedMillis,
+            lastResumeMillis = lastResumeElapsedRealtimeMillis,
+            startedAtEpochMillis = startedAtEpochMillis,
+        )
+        val valid = sessionId > 0L &&
+            accumulatedElapsedMillis in 0L..session.plannedMillis &&
+            lastResumeElapsedRealtimeMillis >= 0L
+        return session.takeIf { valid }
+    }
 
     fun anchor(): ResumeAnchor = ResumeAnchor(
         elapsedRealtimeMillis = lastResumeElapsedRealtimeMillis,
-        wallClockMillis = lastResumeWallClockMillis,
         bootId = lastResumeBootId,
     )
 
     companion object {
         const val SLOT = 1
 
-        fun from(session: ActiveSession, wallClockMillis: Long, bootId: Long?) = ActiveSessionEntity(
+        fun from(session: ActiveSession, bootId: Long?) = ActiveSessionEntity(
+            slot = SLOT,
             sessionId = session.id,
-            preset = session.preset.name,
-            status = session.status.name,
+            preset = StoredCodes.presetCode(session.preset),
+            status = StoredCodes.statusCode(session.status),
             accumulatedElapsedMillis = session.accumulatedElapsedMillis,
             lastResumeElapsedRealtimeMillis = session.lastResumeMillis,
-            lastResumeWallClockMillis = wallClockMillis,
             lastResumeBootId = bootId,
+            startedAtEpochMillis = session.startedAtEpochMillis,
         )
     }
 }

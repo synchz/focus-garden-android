@@ -2,6 +2,8 @@ package org.synchz.focusgarden
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,7 +14,7 @@ import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /**
- * Launches the real application (real Hilt graph, in-memory repository) and walks the
+ * Launches the real application (real Hilt graph, Room repository) and walks the
  * Focus screen: idle, preset selected, session running, cancel confirmed, idle again.
  */
 class LaunchSmokeTest {
@@ -22,6 +24,7 @@ class LaunchSmokeTest {
 
     @Test
     fun focusScreenStartsAndCancelsASession() {
+        awaitStartEnabled()
         composeRule.onNodeWithTag(FocusTestTags.TITLE).assertIsDisplayed()
         composeRule.onNodeWithTag(FocusTestTags.START).assertIsDisplayed()
 
@@ -49,6 +52,12 @@ class LaunchSmokeTest {
 
     private fun tagIsPresent(tag: String): Boolean =
         composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** The screen shows Loading until the repository has read its data. Start is disabled until then. */
+    private fun awaitStartEnabled() = composeRule.waitUntil(TIMEOUT_MILLIS) {
+        composeRule.onAllNodes(hasTestTag(FocusTestTags.START) and isEnabled())
+            .fetchSemanticsNodes().isNotEmpty()
+    }
 
     private companion object {
         const val TIMEOUT_MILLIS = 5_000L

@@ -3,6 +3,8 @@ package org.synchz.focusgarden.feature.focus
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -31,6 +33,10 @@ import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.InterruptedSession
+import org.synchz.focusgarden.core.domain.RepositoryError
+import org.synchz.focusgarden.core.domain.RepositoryResult
+import org.synchz.focusgarden.core.domain.RepositoryStatus
 import org.synchz.focusgarden.core.domain.SessionMutationResult
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,7 +53,10 @@ class FocusViewModelTest {
         }
     }
 
-    /** Follows the repository contract, using the domain rules and the shared fake clock. */
+    /**
+     * Follows the repository contract, using the domain rules and the shared fake clock. It can be
+     * told to fail an operation, to wait inside one, and to report Loading or Failed.
+     */
     private class FakeFocusSessionRepository(private val clock: Clock) : FocusSessionRepository {
         private val snapshot = MutableStateFlow(FocusRepositoryState())
         override val state: StateFlow<FocusRepositoryState> = snapshot
@@ -58,65 +67,117 @@ class FocusViewModelTest {
         var cancelCount = 0
             private set
 
-        override suspend fun startSession(preset: FocusPreset): ActiveSession {
-            reconcile()
-            snapshot.value.activeSession?.let { return it }
-            createdCount++
-            val started = FocusRules.start(createdCount.toLong(), preset, clock.elapsedRealtimeMillis())
-            snapshot.value = snapshot.value.copy(
-                activeSession = started,
-                lastAcknowledgedCompletionId = latestCompletionId(),
-            )
-            return started
+        /** Names of the operations that fail with [RepositoryResult.Failed] while set. */
+        val failing = mutableSetOf<String>()
+
+        /** When set, every mutating call waits for it before it does anything. */
+        var gate: CompletableDeferred<Unit>? = null
+
+        /** Number of calls to each operation, by name, including failed ones. */
+        val calls = mutableMapOf<String, Int>()
+
+        /** What happens at [retry]: it makes the repository Ready unless this is true. */
+        var retryFails = false
+
+        fun setStatus(status: RepositoryStatus) {
+            snapshot.value = snapshot.value.copy(status = status)
         }
 
-        override suspend fun pauseSession(expectedSessionId: Long): SessionMutationResult =
-            mutate(expectedSessionId) { s, now -> FocusRules.pause(s, now) }
+        fun setInterrupted(sessionId: Long) {
+            snapshot.value = snapshot.value.copy(
+                interruptedSession = InterruptedSession(sessionId, FocusPreset.MINUTES_25),
+            )
+        }
 
-        override suspend fun resumeSession(expectedSessionId: Long): SessionMutationResult =
-            mutate(expectedSessionId) { s, now -> FocusRules.resume(s, now) }
+        private suspend fun <T> op(name: String, body: () -> T): RepositoryResult<T> {
+            calls[name] = (calls[name] ?: 0) + 1
+            gate?.await()
+            if (name in failing) return RepositoryResult.Failed(RepositoryError("fake $name failure"))
+            return RepositoryResult.Success(body())
+        }
 
-        override suspend fun cancelActiveSession(expectedSessionId: Long): SessionMutationResult {
+        override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+            op("start") {
+                reconcile()
+                snapshot.value.activeSession ?: run {
+                    createdCount++
+                    val started = FocusRules.start(
+                        createdCount.toLong(), preset, clock.elapsedRealtimeMillis(),
+                    )
+                    snapshot.value = snapshot.value.copy(
+                        activeSession = started,
+                        lastAcknowledgedCompletionId = latestCompletionId(),
+                        interruptedSession = null,
+                    )
+                    started
+                }
+            }
+
+        override suspend fun pauseSession(expectedSessionId: Long) =
+            mutate("pause", expectedSessionId) { s, now -> FocusRules.pause(s, now) }
+
+        override suspend fun resumeSession(expectedSessionId: Long) =
+            mutate("resume", expectedSessionId) { s, now -> FocusRules.resume(s, now) }
+
+        override suspend fun cancelActiveSession(expectedSessionId: Long) = op("cancel") {
             val record = reconcile()
-            if (record?.id == expectedSessionId) return SessionMutationResult.COMPLETED
+            if (record?.id == expectedSessionId) return@op SessionMutationResult.COMPLETED
             if (snapshot.value.activeSession?.id != expectedSessionId) {
-                return SessionMutationResult.STALE_SESSION
+                return@op SessionMutationResult.STALE_SESSION
             }
             cancelCount++
             snapshot.value = snapshot.value.copy(
                 activeSession = null,
                 lastAcknowledgedCompletionId = latestCompletionId(),
             )
-            return SessionMutationResult.APPLIED
+            SessionMutationResult.APPLIED
         }
 
-        override suspend fun acknowledgeCompletion(sessionId: Long) {
+        override suspend fun acknowledgeCompletion(sessionId: Long) = op("acknowledge") {
             val current = snapshot.value
-            if (current.completedSessions.none { it.id == sessionId }) return
+            if (current.completedSessions.none { it.id == sessionId }) return@op
             snapshot.value = current.copy(
                 lastAcknowledgedCompletionId = maxOf(current.lastAcknowledgedCompletionId, sessionId),
             )
         }
 
-        override suspend fun completeIfExpired(): CompletedSession? = reconcile()
+        override suspend fun dismissInterruption(sessionId: Long) = op("dismiss") {
+            if (snapshot.value.interruptedSession?.sessionId == sessionId) {
+                snapshot.value = snapshot.value.copy(interruptedSession = null)
+            }
+        }
 
-        private fun mutate(
+        override suspend fun completeIfExpired(): RepositoryResult<CompletedSession?> =
+            op("complete") { reconcile() }
+
+        override suspend fun retry(): RepositoryResult<Unit> {
+            calls["retry"] = (calls["retry"] ?: 0) + 1
+            if (retryFails) return RepositoryResult.Failed(RepositoryError("fake retry failure"))
+            snapshot.value = snapshot.value.copy(status = RepositoryStatus.Ready)
+            return RepositoryResult.Success(Unit)
+        }
+
+        private suspend fun mutate(
+            name: String,
             expectedId: Long,
             transition: (ActiveSession, Long) -> ActiveSession?,
-        ): SessionMutationResult {
+        ) = op(name) {
             val record = reconcile()
-            if (record?.id == expectedId) return SessionMutationResult.COMPLETED
+            if (record?.id == expectedId) return@op SessionMutationResult.COMPLETED
             val session = snapshot.value.activeSession
-            if (session == null || session.id != expectedId) return SessionMutationResult.STALE_SESSION
+            if (session == null || session.id != expectedId) {
+                return@op SessionMutationResult.STALE_SESSION
+            }
             val next = transition(session, clock.elapsedRealtimeMillis())
-                ?: return SessionMutationResult.REJECTED
+                ?: return@op SessionMutationResult.REJECTED
             snapshot.value = snapshot.value.copy(activeSession = next)
-            return SessionMutationResult.APPLIED
+            SessionMutationResult.APPLIED
         }
 
         private fun reconcile(): CompletedSession? {
             val s = snapshot.value.activeSession ?: return null
-            val record = FocusRules.complete(s, clock.elapsedRealtimeMillis()) ?: return null
+            val record = FocusRules.complete(s, clock.elapsedRealtimeMillis(), 0L, ZoneOffset.UTC)
+                ?: return null
             snapshot.value = snapshot.value.copy(
                 activeSession = null,
                 completedSessions = snapshot.value.completedSessions + record,
@@ -775,5 +836,201 @@ class FocusViewModelTest {
         assertEquals(FocusStatus.RUNNING, second.uiState.value.status)
         assertEquals(25 * minute - 5_000L, second.uiState.value.remainingMillis)
         assertEquals(1, repository.createdCount)
+    }
+
+    // Loading, failures and the interruption notice
+
+    @Test
+    fun theScreenIsLoadingUntilTheRepositoryIsReadyAndStartIsUnavailable() = runTest {
+        repository.setStatus(RepositoryStatus.Loading)
+        val viewModel = createViewModel()
+
+        val loading = viewModel.uiState.value
+        assertEquals(FocusStatus.LOADING, loading.status)
+        assertFalse(loading.canStart)
+
+        viewModel.onStartClicked()
+        assertEquals(0, repository.createdCount)
+        assertNull(repository.state.value.activeSession)
+
+        repository.setStatus(RepositoryStatus.Ready)
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertTrue(viewModel.uiState.value.canStart)
+    }
+
+    @Test
+    fun theFirstStateBeforeAnyEmissionIsLoadingNotIdle() = runTest {
+        val viewModel = newViewModel()
+
+        assertEquals(FocusStatus.LOADING, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun aStoredSessionIsNeverPrecededByIdle() = runTest {
+        // A session is stored, and the repository has not finished loading it.
+        repository.startSession(FocusPreset.MINUTES_25)
+        repository.setStatus(RepositoryStatus.Loading)
+        val seen = mutableListOf<FocusStatus>()
+        val viewModel = newViewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { seen += it.status }
+        }
+
+        repository.setStatus(RepositoryStatus.Ready)
+
+        assertEquals(FocusStatus.LOADING, seen.first())
+        assertFalse(FocusStatus.IDLE in seen)
+        assertEquals(FocusStatus.RUNNING, seen.last())
+    }
+
+    @Test
+    fun aFailedInitialLoadShowsErrorAndRetrySucceeds() = runTest {
+        repository.setStatus(RepositoryStatus.Failed(RepositoryError("disk")))
+        repository.retryFails = true
+        val viewModel = createViewModel()
+        assertEquals(FocusStatus.ERROR, viewModel.uiState.value.status)
+        assertFalse(viewModel.uiState.value.canStart)
+
+        viewModel.onRetryClicked()
+        assertEquals(FocusStatus.ERROR, viewModel.uiState.value.status)
+        assertEquals(1, repository.calls["retry"])
+
+        repository.retryFails = false
+        viewModel.onRetryClicked()
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertNull(viewModel.uiState.value.operationError)
+    }
+
+    @Test
+    fun aFailedStartShowsTheErrorAndDoesNotClaimASession() = runTest {
+        val viewModel = createViewModel()
+        repository.failing += "start"
+
+        viewModel.onStartClicked()
+
+        val state = viewModel.uiState.value
+        assertEquals(FocusOperation.START, state.operationError)
+        assertEquals(FocusStatus.IDLE, state.status)
+        assertNull(repository.state.value.activeSession)
+
+        repository.failing -= "start"
+        viewModel.onStartClicked()
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+        assertNull(viewModel.uiState.value.operationError)
+    }
+
+    @Test
+    fun aFailedPauseResumeAndCancelEachShowTheirErrorAndKeepTheSession() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+
+        repository.failing += "pause"
+        viewModel.tapPause()
+        assertEquals(FocusOperation.PAUSE, viewModel.uiState.value.operationError)
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+        repository.failing -= "pause"
+        viewModel.tapPause()
+        assertEquals(FocusStatus.PAUSED, viewModel.uiState.value.status)
+        assertNull(viewModel.uiState.value.operationError)
+
+        repository.failing += "resume"
+        viewModel.tapResume()
+        assertEquals(FocusOperation.RESUME, viewModel.uiState.value.operationError)
+        assertEquals(FocusStatus.PAUSED, viewModel.uiState.value.status)
+        repository.failing -= "resume"
+
+        repository.failing += "cancel"
+        viewModel.tapCancel()
+        viewModel.onCancelConfirmed()
+        assertEquals(FocusOperation.CANCEL, viewModel.uiState.value.operationError)
+        assertNotNull(repository.state.value.activeSession)
+        assertEquals(0, repository.cancelCount)
+    }
+
+    @Test
+    fun aFailedCompletionIsReportedAndRetriedByTheTickerWithoutCrashing() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        repository.failing += "complete"
+
+        passTime(26 * minute)
+
+        assertEquals(FocusOperation.COMPLETE, viewModel.uiState.value.operationError)
+        assertNotNull(repository.state.value.activeSession)
+        assertEquals(0, repository.completionCount)
+
+        repository.failing -= "complete"
+        passTime(2_000L)
+        assertEquals(1, repository.completionCount)
+        assertNull(viewModel.uiState.value.operationError)
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun foregroundingWhileCompletionFailsReportsTheErrorAndCarriesOn() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        clock.now += 30 * minute
+        repository.failing += "complete"
+
+        viewModel.onForegrounded()
+
+        assertEquals(FocusOperation.COMPLETE, viewModel.uiState.value.operationError)
+        repository.failing -= "complete"
+        viewModel.onForegrounded()
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun foregroundingAfterAFailedLoadTriesTheLoadAgain() = runTest {
+        repository.setStatus(RepositoryStatus.Failed(RepositoryError("disk")))
+        val viewModel = createViewModel()
+
+        viewModel.onForegrounded()
+
+        assertEquals(1, repository.calls["retry"])
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun aSlowStartDoesNotChangeTheStateUntilItFinishes() = runTest {
+        val viewModel = createViewModel()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+
+        viewModel.onStartClicked()
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertNull(viewModel.uiState.value.operationError)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun theInterruptionNoticeIsShownUntilDismissed() = runTest {
+        repository.setInterrupted(sessionId = 4)
+        val viewModel = createViewModel()
+        assertEquals(4L, viewModel.uiState.value.interruptedSessionId)
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+
+        viewModel.onInterruptionDismissed()
+
+        assertNull(viewModel.uiState.value.interruptedSessionId)
+        assertNull(repository.state.value.interruptedSession)
+        viewModel.onInterruptionDismissed() // nothing left to dismiss, nothing happens
+        assertEquals(1, repository.calls["dismiss"])
+    }
+
+    @Test
+    fun aFailedDismissKeepsTheNoticeAndShowsAnError() = runTest {
+        repository.setInterrupted(sessionId = 4)
+        val viewModel = createViewModel()
+        repository.failing += "dismiss"
+
+        viewModel.onInterruptionDismissed()
+
+        assertEquals(4L, viewModel.uiState.value.interruptedSessionId)
+        assertEquals(FocusOperation.DISMISS_NOTICE, viewModel.uiState.value.operationError)
     }
 }

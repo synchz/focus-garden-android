@@ -8,18 +8,21 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
-import org.synchz.focusgarden.core.data.RoomFocusRepository
+import org.synchz.focusgarden.core.data.FocusRepositoryFactory
 import org.synchz.focusgarden.core.domain.BootIdentity
 import org.synchz.focusgarden.core.domain.Clock
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.WallClock
+import org.synchz.focusgarden.core.domain.ZoneProvider
 import org.synchz.focusgarden.time.ElapsedRealtimeClock
 import org.synchz.focusgarden.time.SettingsBootIdentity
 import org.synchz.focusgarden.time.SystemWallClock
+import org.synchz.focusgarden.time.SystemZoneProvider
 
 /**
  * The single place that connects domain contracts to their implementations.
- * The repository is now database-backed. Feature code still sees only [FocusSessionRepository].
+ * The repository is database-backed and comes from the public factory in `:core:data`. Feature code
+ * still sees only [FocusSessionRepository]. The Android clocks, boot identity and zone live here.
  * `InMemoryFocusSessionRepository` stays in `:core:data` as the fast reference implementation.
  */
 @Module
@@ -36,6 +39,10 @@ object DataModule {
 
     @Provides
     @Singleton
+    fun provideZoneProvider(): ZoneProvider = SystemZoneProvider()
+
+    @Provides
+    @Singleton
     fun provideBootIdentity(@ApplicationContext context: Context): BootIdentity =
         SettingsBootIdentity(context.contentResolver)
 
@@ -46,11 +53,13 @@ object DataModule {
         clock: Clock,
         wallClock: WallClock,
         bootIdentity: BootIdentity,
-    ): FocusSessionRepository = RoomFocusRepository.create(
+        zoneProvider: ZoneProvider,
+    ): FocusSessionRepository = FocusRepositoryFactory.create(
         context = context,
         clock = clock,
         wallClock = wallClock,
         bootIdentity = bootIdentity,
+        zoneProvider = zoneProvider,
         ioDispatcher = Dispatchers.IO,
     )
 }

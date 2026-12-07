@@ -17,4 +17,15 @@
     <string name="focus_cancel_dialog_message">The timer stops and this session will not count as completed.</string>
     <string name="focus_cancel_dialog_confirm">Discard session</string>
     <string name="focus_cancel_dialog_dismiss">Keep going</string>
+    <string name="focus_loading">Loading your sessions</string>
+    <string name="focus_load_error">Your sessions could not be loaded.</string>
+    <string name="focus_retry">Retry</string>
+    <string name="focus_interrupted_message">Your session was interrupted by a restart. It was not counted.</string>
+    <string name="focus_interrupted_dismiss">Dismiss</string>
+    <string name="focus_error_start">Could not start the session. Nothing was changed. Try again.</string>
+    <string name="focus_error_pause">Could not pause the session. Try again.</string>
+    <string name="focus_error_resume">Could not resume the session. Try again.</string>
+    <string name="focus_error_cancel">Could not cancel the session. It is still active. Try again.</string>
+    <string name="focus_error_complete">Could not save the finished session. It will be saved on the next try.</string>
+    <string name="focus_error_dismiss_notice">Could not dismiss the notice. Try again.</string>
 </resources>

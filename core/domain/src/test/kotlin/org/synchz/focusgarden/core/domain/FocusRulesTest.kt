@@ -1,5 +1,7 @@
 package org.synchz.focusgarden.core.domain
 
+import java.time.LocalDate
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +16,9 @@ class FocusRulesTest {
     private val planned = 15 * minute
 
     private fun running(at: Long = 1_000L) = FocusRules.start(id = 1, preset = preset, nowMillis = at)
+
+    private fun complete(session: ActiveSession, now: Long) =
+        FocusRules.complete(session, now, recordedAtEpochMillis = 0L, zone = ZoneOffset.UTC)
 
     @Test
     fun startCreatesARunningSessionWithNothingElapsed() {
@@ -66,7 +71,7 @@ class FocusRulesTest {
         val paused = FocusRules.pause(running(at = 0L), nowMillis = minute)!!
 
         assertFalse(FocusRules.isExpired(paused, 10_000 * minute))
-        assertNull(FocusRules.complete(paused, 10_000 * minute))
+        assertNull(complete(paused, 10_000 * minute))
     }
 
     @Test
@@ -101,15 +106,50 @@ class FocusRulesTest {
 
     @Test
     fun completeBeforeExpiryReturnsNull() {
-        assertNull(FocusRules.complete(running(at = 0L), planned - 1))
+        assertNull(complete(running(at = 0L), planned - 1))
     }
 
     @Test
     fun completeAtExpiryRecordsTheSessionWithItsPlannedLength() {
-        val record = FocusRules.complete(running(at = 0L), planned)
+        val record = complete(running(at = 0L), planned)
 
         assertNotNull(record)
-        assertEquals(CompletedSession(id = 1, preset = preset, focusedMillis = planned), record)
+        assertEquals(
+            CompletedSession(
+                id = 1,
+                preset = preset,
+                focusedMillis = planned,
+                plannedMillis = planned,
+                startedAtEpochMillis = null,
+                recordedAtEpochMillis = 0L,
+                recordedLocalDate = LocalDate.of(1970, 1, 1),
+                recordedZoneId = "Z",
+            ),
+            record,
+        )
+    }
+
+    @Test
+    fun startKeepsTheWallClockStampThroughPauseAndResume() {
+        val started = FocusRules.start(1, preset, nowMillis = 0L, startedAtEpochMillis = 777L)
+        val paused = FocusRules.pause(started, minute)!!
+        val resumed = FocusRules.resume(paused, 5 * minute)!!
+
+        assertEquals(777L, resumed.startedAtEpochMillis)
+    }
+
+    @Test
+    fun completeStampsTheLocalDateOfTheRecordingInstantInTheGivenZone() {
+        val session = FocusRules.start(1, preset, nowMillis = 0L, startedAtEpochMillis = 1L)
+        // 2026-03-10T23:30:00Z is already 2026-03-11 at UTC+2.
+        val recordedAt = 1_773_185_400_000L
+        val utc = FocusRules.complete(session, planned, recordedAt, ZoneOffset.UTC)!!
+        val plusTwo = FocusRules.complete(session, planned, recordedAt, ZoneOffset.ofHours(2))!!
+
+        assertEquals(LocalDate.of(2026, 3, 10), utc.recordedLocalDate)
+        assertEquals(LocalDate.of(2026, 3, 11), plusTwo.recordedLocalDate)
+        assertEquals(recordedAt, utc.recordedAtEpochMillis)
+        assertEquals(1L, utc.startedAtEpochMillis)
     }
 
     @Test
@@ -132,7 +172,7 @@ class FocusRulesTest {
         val session = running(at = 0L)
 
         assertNull(FocusRules.pause(session, planned))
-        assertNotNull(FocusRules.complete(session, planned))
+        assertNotNull(complete(session, planned))
     }
 
     @Test

@@ -1,6 +1,8 @@
 package org.synchz.focusgarden
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -11,7 +13,7 @@ import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /**
  * Cancelling asks first: keeping the session leaves it running, confirming ends it.
- * The repository is an in-memory singleton, so the test finishes in Idle.
+ * The test ends by discarding the session, so it finishes in Idle.
  */
 class CancelConfirmationTest {
 
@@ -20,6 +22,7 @@ class CancelConfirmationTest {
 
     @Test
     fun dismissingKeepsTheSessionAndConfirmingEndsIt() {
+        awaitStartEnabled()
         composeRule.onNodeWithTag(FocusTestTags.START).performClick()
         awaitTag(FocusTestTags.CANCEL)
 
@@ -47,6 +50,12 @@ class CancelConfirmationTest {
 
     private fun tagCount(tag: String): Int =
         composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
+
+    /** The screen shows Loading until the repository has read its data. Start is disabled until then. */
+    private fun awaitStartEnabled() = composeRule.waitUntil(TIMEOUT_MILLIS) {
+        composeRule.onAllNodes(hasTestTag(FocusTestTags.START) and isEnabled())
+            .fetchSemanticsNodes().isNotEmpty()
+    }
 
     private companion object {
         const val TIMEOUT_MILLIS = 5_000L

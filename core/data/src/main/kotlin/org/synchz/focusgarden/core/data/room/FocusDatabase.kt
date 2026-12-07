@@ -4,11 +4,12 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * The on-device database. Version 1 is the first schema. Its JSON export is committed under
- * `core/data/schemas`. There is no destructive fallback: a future schema change must ship a
- * migration.
+ * The on-device database. Version 2 is the current schema. Its JSON export is committed under
+ * `core/data/schemas` next to version 1, which the migration test starts from. There is no
+ * destructive fallback: a future schema change must ship a migration.
  */
 @Database(
     entities = [
@@ -16,7 +17,7 @@ import androidx.room.RoomDatabase
         CompletedSessionEntity::class,
         RepositoryMetaEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 internal abstract class FocusDatabase : RoomDatabase() {
@@ -26,8 +27,27 @@ internal abstract class FocusDatabase : RoomDatabase() {
     companion object {
         const val FILE_NAME = "focus-garden.db"
 
-        fun open(context: Context): FocusDatabase =
-            Room.databaseBuilder(context.applicationContext, FocusDatabase::class.java, FILE_NAME)
+        /** The database file the app uses. */
+        fun open(context: Context): FocusDatabase = openFile(context, FILE_NAME)
+
+        /** A database file with another name, for tests. */
+        fun openFile(context: Context, name: String): FocusDatabase =
+            Room.databaseBuilder(context.applicationContext, FocusDatabase::class.java, name)
+                .configured()
                 .build()
+
+        /** A database that is gone when it is closed, for tests. */
+        fun inMemory(context: Context): FocusDatabase =
+            Room.inMemoryDatabaseBuilder(context.applicationContext, FocusDatabase::class.java)
+                .configured()
+                .build()
+
+        /** Migrations and the slot triggers, shared by every way of opening the database. */
+        fun RoomDatabase.Builder<FocusDatabase>.configured(): RoomDatabase.Builder<FocusDatabase> =
+            addMigrations(MIGRATION_1_2).addCallback(object : Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    createSlotTriggers(db)
+                }
+            })
     }
 }
