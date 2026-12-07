@@ -1,0 +1,34 @@
+date: 2026-12-07T12:00:21+05:30
+$ git clone --no-local https://github.com/synchz/android-agent-toolkit.git toolkit && git -C toolkit checkout --detach 527d975bc0565fdd946471d99635b95b1227117a
+exit=0
+$ git -C "$TOOLKIT" rev-parse HEAD
+527d975bc0565fdd946471d99635b95b1227117a
+$ git -C "$TOOLKIT" status --porcelain (empty means clean)
+lines: 0
+$ git -C "$TOOLKIT" ls-files --others --ignored --exclude-standard (empty means no ignored or untracked files)
+lines: 0
+$ git -C "$TOOLKIT" diff --stat 527d975 (empty means tree equals the pinned commit)
+exit=0
+$ python3 scripts/aat.py validate --root .
+OK: structural checks passed, 0 warning(s), file set: git. This does not verify Claude discovery or Android builds.
+exit=0
+$ claude plugin marketplace add "$TOOLKIT" --scope local
+Adding marketplace…✔ Successfully added marketplace: android-agent-toolkit (declared in local settings)
+  Marketplace 'android-agent-toolkit' was already added from dir:<previous toolkit clone, same commit> and now points at dir:<toolkit clone>.
+  Plugins already installed from it now update from the new source. To undo, add the previous source again.
+exit=0
+$ claude plugin install android-agent-toolkit@android-agent-toolkit --scope local
+Installing plugin "android-agent-toolkit@android-agent-toolkit"...✔ Successfully installed plugin: android-agent-toolkit@android-agent-toolkit (scope: local)
+exit=0
+$ claude plugin list
+Installed plugins:
+
+  ❯ android-agent-toolkit@android-agent-toolkit
+    Version: 0.1.0-alpha.1
+    Read from: <toolkit clone>
+    Scope: local
+    Status: ✔ enabled
+
+exit=0
+$ git -C "$TOOLKIT" status --porcelain after install
+lines: 0
