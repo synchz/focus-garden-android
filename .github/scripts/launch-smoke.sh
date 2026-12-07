@@ -13,7 +13,7 @@ OUT="${2:-launch-evidence}"
 mkdir -p "$OUT"
 
 adb install -r "$APK"
-adb logcat -c
+adb logcat -c || echo "warning: could not clear logcat"
 
 start_output="$(adb shell am start -W -n "$ACTIVITY" | tr -d '\r')"
 echo "$start_output"

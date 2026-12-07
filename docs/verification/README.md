@@ -50,3 +50,5 @@ Approved by:
 - [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
 - [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)
 - [FG-04: Focus screen polish](FG-04-focus-polish.md)
+- [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
+- [Phone checklist before main](real-device-check.md)
