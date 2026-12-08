@@ -8,6 +8,12 @@ PACKAGE="org.synchz.focusgarden"
 EV="gate-evidence"
 mkdir -p "$EV"
 
+# Full logcat for the whole run, so a stalled stage can be diagnosed afterwards.
+# If the flow stage reboots the emulator this process may end. That is fine.
+adb logcat -G 16M || true
+adb logcat -v threadtime > "$EV/logcat-full.txt" 2>&1 &
+LOGCAT_PID=$!
+
 declare -A RC
 
 {
@@ -15,23 +21,36 @@ declare -A RC
   echo "ro.build.version.sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "ro.build.fingerprint: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
   echo "ro.product.model: $(adb shell getprop ro.product.model | tr -d '\r')"
+  echo "window_animation_scale: $(adb shell settings get global window_animation_scale | tr -d '\r')"
+  echo "transition_animation_scale: $(adb shell settings get global transition_animation_scale | tr -d '\r')"
+  echo "animator_duration_scale: $(adb shell settings get global animator_duration_scale | tr -d '\r')"
 } > "$EV/device.txt" 2>&1
 cat "$EV/device.txt"
 
 run_stage() {
-  local name="$1"; shift
+  local name="$1" limit="$2"; shift 2
   echo "::group::stage $name"
-  "$@"
+  timeout --kill-after=30s "$limit" "$@"
   RC[$name]=$?
   echo "::endgroup::"
-  echo "stage $name exit code: ${RC[$name]}"
+  if [ "${RC[$name]}" -eq 124 ] || [ "${RC[$name]}" -eq 137 ]; then
+    echo "stage $name exit code: ${RC[$name]} (timed out after $limit)"
+  else
+    echo "stage $name exit code: ${RC[$name]}"
+  fi
 }
 
-run_stage launch-smoke bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk "$EV/launch"
-run_stage pm-clear adb shell pm clear "$PACKAGE"
-run_stage instrumented ./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
-run_stage reinstall adb install -r app/build/outputs/apk/debug/app-debug.apk
-run_stage flow bash .github/scripts/emulator-gate-flow.sh "$EV/flow"
+run_stage launch-smoke 5m bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk "$EV/launch"
+run_stage pm-clear 2m adb shell pm clear "$PACKAGE"
+run_stage instrumented 20m ./gradlew --continue --no-parallel :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
+run_stage reinstall 3m adb install -r app/build/outputs/apk/debug/app-debug.apk
+run_stage flow 15m bash .github/scripts/emulator-gate-flow.sh "$EV/flow"
+
+stop_logcat() {
+  kill "$LOGCAT_PID" 2>/dev/null || true
+  wait "$LOGCAT_PID" 2>/dev/null || true
+}
+trap stop_logcat EXIT
 
 python3 - <<'PY'
 import glob, xml.etree.ElementTree as ET
