@@ -1,6 +1,8 @@
 package org.synchz.focusgarden
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.performScrollTo
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.Timeout
 import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /**
@@ -21,13 +25,23 @@ import org.synchz.focusgarden.feature.focus.FocusTestTags
  */
 class RotationTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    // A stuck rotation run once held the emulator gate until the job timeout. The timeout makes
+    // such a run fail on its own. It is the outer rule so it also covers the compose rule setup.
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val rules: RuleChain = RuleChain.outerRule(Timeout.seconds(120)).around(composeRule)
 
     @After
     fun restoreOrientation() {
-        // Leave the device free to rotate for whatever test runs next.
-        requestOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+        // Leave the device free to rotate for whatever test runs next. A failure here must not
+        // hide the failure of the test itself.
+        try {
+            composeRule.activityRule.scenario.onActivity {
+                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     @Test
@@ -58,7 +72,6 @@ class RotationTest {
         assertRunning()
 
         composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
         awaitTag(FocusTestTags.SESSION_STATUS)
         awaitTag(FocusTestTags.CANCEL)
         assertRunning()
@@ -74,7 +87,24 @@ class RotationTest {
 
     private fun requestOrientation(orientation: Int) {
         composeRule.activityRule.scenario.onActivity { it.requestedOrientation = orientation }
-        composeRule.waitForIdle()
+        val expected = when (orientation) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Configuration.ORIENTATION_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Configuration.ORIENTATION_PORTRAIT
+            else -> return
+        }
+        val deadline = SystemClock.uptimeMillis() + TIMEOUT_MILLIS
+        while (currentOrientation() != expected) {
+            check(SystemClock.uptimeMillis() < deadline) {
+                "Orientation did not change to $expected within $TIMEOUT_MILLIS ms"
+            }
+            Thread.sleep(POLL_MILLIS)
+        }
+    }
+
+    private fun currentOrientation(): Int {
+        var value = Configuration.ORIENTATION_UNDEFINED
+        composeRule.activityRule.scenario.onActivity { value = it.resources.configuration.orientation }
+        return value
     }
 
     private fun assertRunning() =
@@ -101,5 +131,6 @@ class RotationTest {
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
+        const val POLL_MILLIS = 100L
     }
 }
