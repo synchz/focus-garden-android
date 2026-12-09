@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Must equal LightBackground in ui/theme/Color.kt. ThemeResourcesTest checks it. -->
+    <color name="window_background">#FFF6FBF3</color>
+    <color name="ic_launcher_background">#FF1F6B33</color>
+</resources>

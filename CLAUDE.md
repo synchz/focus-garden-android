@@ -1,0 +1,116 @@
+# Focus Garden: instructions for Claude Code
+
+## Project summary
+
+Focus Garden is an offline-first Android app (Kotlin, Jetpack Compose) that turns completed focus sessions into a growing virtual garden. It has three screens: Focus (timer), Garden (one plant per completed session) and History (sessions, totals, seven-day chart). There is no network, no backend and no runtime language model.
+
+- Application ID: `org.synchz.focusgarden`
+- Min SDK 26, target SDK 36, compile SDK 36, JDK 17
+
+Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a countdown ring that moves linearly between ticks (asserted by unit and Compose tests, not visually reviewed; pausing can step it back by less than one tick), a reduced motion fallback, a one time completion animation (covered by tests and a CI recording, not visually reviewed), accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: Garden, History, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
+
+## Modules
+
+Recorded in `docs/architecture/001-architecture-decision.md`. Read it before adding a module or a cross-module dependency, and update it first when the structure changes.
+
+| Module | Kind | May depend on |
+|---|---|---|
+| `:app` | Android application (Hilt, KSP) | `:feature:focus`, `:core:domain`, `:core:data` |
+| `:feature:focus` | Android library (Compose, Hilt, KSP) | `:core:domain` |
+| `:core:domain` | Pure Kotlin JVM | no project module |
+| `:core:data` | Android library (Room, KSP, no Hilt) | `:core:domain` |
+
+Rules:
+
+- `:core:domain` has no Android, Compose, Hilt or persistence dependency.
+- `:feature:focus` never depends on `:core:data` or on another feature.
+- Only `:app` binds contracts to implementations (`di/DataModule.kt`).
+- No `:core:designsystem` yet. Add it when a second feature needs shared UI.
+- `RoomFocusRepository` is `internal` to `:core:data`. Other modules get a `FocusSessionRepository` from `FocusRepositoryFactory`.
+
+`.github/scripts/check-architecture.sh` enforces these automatically (it fails closed, and `.github/scripts/test-check-architecture.sh` tests it with planted violations):
+
+- `:core:domain` has no project dependency and no Android, AndroidX, Hilt, Dagger or KSP plugin or library in its build file, and its compile classpath holds none of them.
+- `:core:data` depends on no project other than `:core:domain`.
+- `:feature:focus` depends on neither `:core:data` nor `:app`, and nothing depends on `:app`.
+- Room stays in `:core:data`: `:feature:focus` and `:core:domain` do not mention `androidx.room`, `:app` declares and imports no Room, the `:feature:focus` and `:app` compile classpaths hold no `androidx.room`, `:core:data` does not expose Room with `api(...)`, and every declaration in its `room` package is `internal`.
+- Every module build file is covered by a rule, so a new module fails the check until the script knows it.
+
+Everything else described here (injected clocks, no wall clock timing, stateless composables, bindings only in `:app`) is a convention kept by code and tests, not by that script.
+
+## Where things live
+
+All paths are under the module's `src/main`.
+
+- State machine: `FocusRules` in `:core:domain`. Pure functions that take a clock reading. Disallowed transitions return null.
+- Repository contract: `FocusSessionRepository` in `:core:domain`. Pause, resume and cancel take the expected session id, checked in the same atomic step as the change, and return a `SessionMutationResult`. The repository owns completion acknowledgement (`acknowledgeCompletion`, `FocusRepositoryState.lastAcknowledgedCompletionId`), so a recreated screen does not replay a completion.
+- Implementation: `RoomFocusRepository` (internal) in `:core:data`, created through `FocusRepositoryFactory`, which returns `FocusSessionRepository`. `:app` binds it as a singleton with the Android clocks, boot identity and zone provider. It runs each operation under one mutex and one Room transaction and publishes one `FocusRepositoryState` snapshot after the commit. Storage failures come back as `RepositoryResult.Failed`, not as exceptions. `InMemoryFocusSessionRepository` stays in `:core:data` as a reference implementation and is not bound in the app.
+- Database: Room schema version 2 with a migration from 1. Schema JSON files are committed under `core/data/schemas` and CI checks them. Change the database only together with the new schema file.
+- Restore after process death: `RestoreTiming` in `:core:domain`. The monotonic clock is used only when the boot is confirmed to be the same. After a reboot, or when the boot cannot be confirmed, the session is interrupted with no credit. The wall clock never adds focus time; it is used only to attribute history.
+- History: a completed session stores its start time, record time and the local date at record time.
+- Background completion: if a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
+- Clock: `Clock` in `:core:domain`. `ElapsedRealtimeClock` (`SystemClock.elapsedRealtime()`) in `:app` is the bound one. `NanoTimeClock` in `:core:data` is not bound, because it stops in deep sleep on Android.
+- ViewModel and ticker: `FocusViewModel` in `:feature:focus`. The ticker only triggers a redraw and asks the repository to complete an expired session. Remaining time is recomputed from the clock.
+- UI: `FocusScreen`, `FocusUiState`, `TimerRing`, `FocusControls` (buttons and preset chip), `CompletionCelebration` (play once rule and the sprout), `FocusSpacing` in `:feature:focus`. Pure helpers with JVM tests: `SpokenTime`, `RingMotion`, `ReducedMotion`, `LiveStatus`, `CelebrationRules`.
+- Theme: `FocusGardenTheme` in `:app` `ui/theme` (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`). Light and dark schemes, no dynamic color. `:feature:focus` reads `MaterialTheme` tokens only. The window colors in `res/values*/colors.xml` must equal the Compose background (`ThemeResourcesTest`). Contrast of the schemes is checked by `ContrastTest`.
+- Motion: the screen takes a stateless `reduceMotion` flag. `FocusRoute` derives it from `Settings.Global.ANIMATOR_DURATION_SCALE == 0f` and refreshes it on resume. With it set nothing animates. The completion animation plays once per completion id (saved with `rememberSaveable`) and only when the screen watched the session run, so rotation, recreation and process restore never replay it.
+- Test only semantics keys: `FocusSemanticsKeys` (ring progress, celebration growth). They are not read by accessibility services.
+- Launcher icon: vector drawables and `mipmap-anydpi-v26` in `:app`, with a monochrome layer.
+- Test tags: `FocusTestTags` in `:feature:focus`. Use them in UI tests.
+- Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`, and the FG-04 Compose tests `FocusScreenLayoutTest`, `FocusScreenAccessibilityTest`, `FocusScreenMotionTest`, `ThemeSchemeTest`, which draw `FocusScreen` from a fake state) and `core/data/src/androidTest` (Room, restart, migration and failure tests). Shared repository contract tests live in `:core:domain` test fixtures and run against both repositories.
+
+## Coding rules
+
+- Make composables stateless where practical: state in, events out.
+- Use one immutable UI state type per feature.
+- Collect Flows in a lifecycle-aware way (for example `collectAsStateWithLifecycle`).
+- ViewModels depend on domain contracts (interfaces), not on DAOs.
+- The domain module stays pure Kotlin, with no Android dependencies.
+- Inject clocks and dispatchers. Do not call system time or hard-code dispatchers in logic.
+- The timer measures elapsed time through an injected monotonic clock, not wall-clock time.
+- Test with fakes rather than mocks where practical.
+
+## Branch flow
+
+- Feature and fix branches start from `beta` and merge into `beta` by PR.
+- `beta` merges into `develop` by PR.
+- `develop` merges into `main` only after a physical-device test passes and the maintainer approves.
+- Branch names: `feature/fg-NN-short-name`. One PR per step. Never force-push. Do not commit or push unless asked.
+
+See `CONTRIBUTING.md`.
+
+## Verification rule
+
+Every PR that changes code, build files, CI or schemas adds a record `docs/verification/FG-NN-short-name.md` (template in `docs/verification/README.md`). A PR that changes only documentation needs no record: its description states that no code changed and links the CI run. When in doubt, add a record. Report a check as passed only with its command and result. A check that did not run is "not run", with the reason. Never commit raw session transcripts or personal configuration such as `.claude/settings.local.json`.
+
+## Android toolkit assets
+
+Installed from android-agent-toolkit, revision `527d975` (full commit `527d975bc0565fdd946471d99635b95b1227117a`, version 0.1.0-alpha.1), on 2026-12-06.
+
+Installed how: plugin (local marketplace).
+
+| Asset | Plugin name | Use |
+|---|---|---|
+| Architecture skill | `android-agent-toolkit:android-select-architecture` | Select, record and scaffold the module structure |
+| Architect agent | `android-agent-toolkit:android-architect` | Read-only boundary recommendations and reviews |
+
+Install one way only. If the app also has `.claude/agents/android-architect.md`, that project copy shadows the plugin agent.
+
+Local plugin: treat the toolkit clone as a versioned dependency at the recorded revision. Do not edit it casually; change the toolkit upstream and move the clone to the new revision deliberately.
+
+### Working rules
+
+- Architecture decision record: `docs/architecture/001-architecture-decision.md`. Read it before adding a module or a cross-module dependency. Changing the structure means updating the record first.
+- Use the architecture skill, by its plugin name, when establishing or revisiting the module structure. Use the architect agent, by its plugin name, when a second opinion or a boundary review is wanted; it reports and does not edit.
+- Report a build, test or device check as passed only with the command and its result. A check that could not run is "not run", with the reason.
+
+### Project facts
+
+- Base package: `org.synchz.focusgarden`
+- Build: `./gradlew :app:assembleDebug`
+- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task). This also runs the JVM tests in `:feature:focus` and `:app`
+- Lint: `./gradlew lintDebug`
+- Instrumented tests in `:app` and `:core:data` (needs a running emulator or device): `./gradlew connectedDebugAndroidTest`
+- Architecture check: `.github/scripts/check-architecture.sh`. Its test: `.github/scripts/test-check-architecture.sh`
+- CI (`.github/workflows/android-ci.yml`): job `build` runs the architecture check self test, the architecture check, unit tests, the strict schema check, lint and the debug APK with a checksum. Job `emulator-launch` runs an API 34 emulator, the launch smoke, the process death smoke in a strict background kill scenario and a separate force-stop scenario, and the instrumented tests in `:app` and `:core:data`.
+- Environment notes: JDK 17, Android SDK 36, CI on GitHub Actions. The workstation used so far has JDK 21 and does not run Gradle; CI does the builds.
