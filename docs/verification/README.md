@@ -1,0 +1,55 @@
+# Verification records
+
+Every PR that changes code, build files, CI or schemas adds one record here, named after its step, for example `FG-00-project-bootstrap.md`. A record states what was checked, how, and what the result was. A check that did not run is marked "not run", with the reason.
+
+## Documentation-only PRs
+
+A PR that changes only documentation (Markdown files and nothing that is built, tested or run) needs no record. Its description states that no code changed and links the CI run. If a PR touches any code, build file, CI file or schema, even one line, it needs a record. When in doubt, add a record.
+
+## Evidence levels
+
+| Level | Meaning |
+|---|---|
+| 1 | Structurally valid: the files pass structural checks. |
+| 2 | Discovered: Claude Code lists the skill or agent in a session. |
+| 3 | Invoked: the skill or agent was run and its output recorded. |
+| 4 | Android build verified: the build and unit tests ran and passed. |
+| 5 | Real-device verified: the behavior was checked on a physical device. |
+
+A record names the highest level it reached for each claim.
+
+## What is never committed
+
+Raw session transcripts and personal configuration are never committed. Records hold sanitized summaries only: commands, exit codes, short result excerpts, and paths written as `<toolkit clone>` or `<app repo>`.
+
+## Template
+
+```markdown
+# FG-NN: Title
+Date:
+App commit:
+Toolkit commit:
+Claude Code version:
+Claude model:
+## Capability invoked
+Skill:
+Agent:
+## Files changed
+## Verification
+(Command, Exit code, Result, Artifact for each)
+## Review findings
+## Manual interventions
+## Known limitations
+## Verdict
+PASS / FAIL / NOT RUN
+Approved by:
+```
+
+## Records
+
+- [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
+- [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)
+- [FG-04: Focus screen polish](FG-04-focus-polish.md)
+- [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
+- [Phone checklist before main](real-device-check.md)
+- [Physical device check (2026-12-07)](physical-device-check-2026-12-07.md)

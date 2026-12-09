@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Window theme shown before Compose draws. The Compose theme is FocusGardenTheme. The window
+      background matches the Compose background, so there is no flash when the first frame arrives.
+      The system bars are transparent: MainActivity draws edge to edge and handles the insets.
+    -->
+    <style name="Theme.FocusGarden" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
