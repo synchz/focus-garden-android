@@ -13,10 +13,14 @@
 #      time, no pause/cancel controls, Start shown), the one time interruption notice is shown, no
 #      completion was recorded for it, then dismiss it, assert it is gone, relaunch, assert it
 #      stays gone.
+#   g  bottom navigation: open History and assert exactly one completed session (the one of stage d;
+#      the session interrupted by the reboot earned nothing), open Garden and assert one plant, go
+#      back to Focus and assert it is still idle.
 #
 # "No credit" is asserted through what the UI exposes: no completed message and no celebration
-# after the reboot (the UI has no history list yet). Credit logic itself is asserted by
-# ProcessRestartTest in :core:data (simulated reboot, interrupted, empty completed list).
+# after the reboot, and a lifetime count of one in History and Garden in stage g. Credit logic itself
+# is asserted by ProcessRestartTest in :core:data (simulated reboot, interrupted, empty completed
+# list).
 #
 # Usage: emulator-gate-flow.sh [output-dir]
 set -uo pipefail
@@ -40,12 +44,20 @@ TAG_NOTICE="focus_interrupted_notice"
 TAG_DISMISS="focus_interrupted_dismiss"
 TAG_PRESET_1="focus_preset_MINUTES_1"
 TAG_PRESET_25="focus_preset_MINUTES_25"
+TAG_TITLE="focus_title"
+TAG_NAV_FOCUS="nav_focus"
+TAG_NAV_GARDEN="nav_garden"
+TAG_NAV_HISTORY="nav_history"
+TAG_HISTORY_COUNT="history_lifetime_count"
+TAG_HISTORY_EMPTY="history_empty"
+TAG_GARDEN_COUNT="garden_lifetime_count"
+TAG_GARDEN_EMPTY="garden_empty"
 
 mkdir -p "$OUT"
 LOG="$OUT/steps.log"
 : > "$LOG"
 
-STAGES=(a b c d e f)
+STAGES=(a b c d e f g)
 declare -A RESULT
 for s in "${STAGES[@]}"; do RESULT[$s]="NOT RUN"; done
 CURRENT=""
@@ -76,7 +88,7 @@ shot() {
   adb exec-out screencap -p > "$(printf '%s/screenshot-%02d-%s.png' "$OUT" "$SHOT" "$1")" 2>/dev/null || true
 }
 
-dump_ui() {
+dump_raw() {
   local target="$1" attempt
   for attempt in 1 2 3 4 5; do
     if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 \
@@ -86,6 +98,29 @@ dump_ui() {
     sleep 1
   done
   fail "uiautomator dump failed after 5 attempts"
+}
+
+# Dumps the UI to $1. When another package's ANR or crash dialog (android:id/aerr_close) covers the
+# screen, as Pixel Launcher's can on API 36 right after a reboot, the dump shows only that dialog:
+# it is logged, saved, closed and the dump is taken again. A dialog of this app is an app fault and
+# fails the stage.
+dump_ui() {
+  local target="$1" attempt focus pkg
+  dump_raw "$target"
+  for attempt in 1 2 3; do
+    grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null || return 0
+    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | tr -d '\r' || true)"
+    pkg="$(echo "$focus" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1)"
+    cp "$target" "$OUT/system-dialog-$(date +%s)-$attempt.xml" 2>/dev/null || true
+    [ "$pkg" = "$PACKAGE" ] && fail "$PACKAGE shows its own ANR or crash dialog (${focus})"
+    log "NOTE: closing a system dialog of another package (${pkg:-unknown}): ${focus}"
+    tap_node "$target" android:id/aerr_close
+    sleep 2
+    dump_raw "$target"
+  done
+  grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null \
+    && fail "a system dialog (${pkg:-unknown package}) still covers the screen after 3 attempts to close it"
+  return 0
 }
 
 node_center() {
@@ -286,7 +321,9 @@ done
 log "boot completed; boot_count=$(adb shell settings get global boot_count | tr -d '\r')"
 sleep 5
 adb shell input keyevent KEYCODE_WAKEUP
-adb shell input keyevent 82
+# Not KEYCODE_MENU (82): right after a reboot it goes to a launcher that may still be starting, and on
+# API 36 Pixel Launcher then hit an input dispatch ANR whose dialog covered the app.
+adb shell wm dismiss-keyguard || log "NOTE: 'wm dismiss-keyguard' failed"
 sleep 2
 launch
 wait_for_node "$OUT/ui-f1-after-reboot.xml" "$TAG_NOTICE" 40 \
@@ -309,6 +346,28 @@ dump_ui "$OUT/ui-f3-relaunch.xml"
 has_node "$OUT/ui-f3-relaunch.xml" "$TAG_NOTICE" && fail "notice came back after relaunch"
 assert_idle "$OUT/ui-f3-relaunch.xml"
 shot f3-relaunch
+stage_pass
+
+# Stage g
+stage_start g "bottom navigation: History and Garden show the one completed session, Focus stays idle"
+has_node "$OUT/ui-f3-relaunch.xml" "$TAG_NAV_HISTORY" || fail "navigation item $TAG_NAV_HISTORY not shown"
+tap_node "$OUT/ui-f3-relaunch.xml" "$TAG_NAV_HISTORY"
+wait_for_node "$OUT/ui-g1-history.xml" "$TAG_HISTORY_COUNT" 20 || fail "History lifetime count not shown"
+has_node "$OUT/ui-g1-history.xml" "$TAG_HISTORY_EMPTY" && fail "History is empty, but stage d completed a session"
+count="$(node_text "$OUT/ui-g1-history.xml" "$TAG_HISTORY_COUNT")"
+[ "$count" = "1" ] || fail "History lifetime count is '$count', expected '1' (stage d only; no credit after the reboot)"
+has_node "$OUT/ui-g1-history.xml" "$TAG_TITLE" && fail "Focus title still shown on the History tab"
+shot g1-history
+tap_node "$OUT/ui-g1-history.xml" "$TAG_NAV_GARDEN"
+wait_for_node "$OUT/ui-g2-garden.xml" "$TAG_GARDEN_COUNT" 20 || fail "Garden lifetime count not shown"
+has_node "$OUT/ui-g2-garden.xml" "$TAG_GARDEN_EMPTY" && fail "Garden is empty, but stage d completed a session"
+garden_count="$(node_text "$OUT/ui-g2-garden.xml" "$TAG_GARDEN_COUNT")"
+[ "$garden_count" = "1 plant grown" ] || fail "Garden lifetime count is '$garden_count', expected '1 plant grown'"
+shot g2-garden
+tap_node "$OUT/ui-g2-garden.xml" "$TAG_NAV_FOCUS"
+wait_for_node "$OUT/ui-g3-focus.xml" "$TAG_START" 20 || fail "Start not shown after returning to Focus"
+assert_idle "$OUT/ui-g3-focus.xml"
+shot g3-focus
 stage_pass
 
 adb logcat -d > "$OUT/logcat.txt" 2>/dev/null || true

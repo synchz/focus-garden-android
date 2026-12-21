@@ -38,4 +38,26 @@ object FocusRepositoryFactory {
         zoneProvider = zoneProvider,
         scope = CoroutineScope(SupervisorJob() + ioDispatcher),
     )
+
+    /**
+     * A repository on a fresh in-memory Room database, for instrumented tests in other modules.
+     * It runs the same Room code, schema and migrations as [create], but the data is gone when the
+     * process ends and it never touches the app's database file, so a test can seed it with its
+     * own clocks without disturbing the installed app's data. Not used by the app itself.
+     */
+    fun createInMemory(
+        context: Context,
+        clock: Clock,
+        wallClock: WallClock,
+        bootIdentity: BootIdentity,
+        zoneProvider: ZoneProvider,
+        ioDispatcher: CoroutineDispatcher,
+    ): FocusSessionRepository = RoomFocusRepository(
+        database = FocusDatabase.inMemory(context),
+        clock = clock,
+        wallClock = wallClock,
+        bootIdentity = bootIdentity,
+        zoneProvider = zoneProvider,
+        scope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    )
 }

@@ -23,7 +23,7 @@ make_copy() {
     cp "$REPO/$file" "$dest/$file"
   done
   local tree
-  for tree in app/src feature/focus/src core/domain/src core/data/src; do
+  for tree in app/src feature/focus/src feature/garden/src feature/history/src core/domain/src core/data/src; do
     mkdir -p "$dest/$tree"
     (cd "$REPO/$tree" && tar cf - --exclude=build .) | (cd "$dest/$tree" && tar xf -)
   done
@@ -81,6 +81,57 @@ fi
 echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
 expect fail "gradle: :core:data on :feature:focus classpath" "$root" "$fake"
 
+fake="$(make_fake room-garden 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:garden" ]; then
+  echo "+--- androidx.room:room-runtime:2.7.0"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: androidx.room on :feature:garden classpath" "$root" "$fake"
+
+fake="$(make_fake garden-data 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:garden" ]; then
+  echo "+--- project :core:data"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: :core:data on :feature:garden classpath" "$root" "$fake"
+
+fake="$(make_fake garden-focus 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:garden" ]; then
+  echo "+--- project :core:domain"
+  echo "+--- project :feature:focus"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: :feature:focus on :feature:garden classpath" "$root" "$fake"
+
+fake="$(make_fake room-history 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:history" ]; then
+  echo "+--- androidx.room:room-runtime:2.7.0"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: androidx.room on :feature:history classpath" "$root" "$fake"
+
+fake="$(make_fake history-data 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:history" ]; then
+  echo "+--- project :core:data"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: :core:data on :feature:history classpath" "$root" "$fake"
+
+fake="$(make_fake history-garden 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:history" ]; then
+  echo "+--- project :core:domain"
+  echo "+--- project :feature:garden"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect fail "gradle: :feature:garden on :feature:history classpath" "$root" "$fake"
+
+fake="$(make_fake domain-only 'echo "$conf - Compile classpath."
+if [ "$module" = ":feature:garden" ] || [ "$module" = ":feature:focus" ] || [ "$module" = ":feature:history" ]; then
+  echo "+--- project :core:domain"
+fi
+echo "\\--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21"')"
+expect pass "gradle: features with only :core:domain on their classpath" "$root" "$fake"
+
 fake="$(make_fake android-domain 'echo "$conf - Compile classpath."
 if [ "$module" = ":core:domain" ]; then
   echo "+--- androidx.annotation:annotation:1.8.0"
@@ -113,6 +164,76 @@ dir="$root/core/domain/src/main/kotlin"
 mkdir -p "$dir"
 printf 'package planted\n\nimport androidx.room.Entity\n' >"$dir/Planted.kt"
 expect fail "static: import androidx.room in a :core:domain source" "$root"
+
+root="$(make_copy static-garden-data-dep)"
+printf '\ndependencies {\n    implementation(project(":core:data"))\n}\n' >>"$root/feature/garden/build.gradle.kts"
+expect fail "static: :feature:garden build file depends on :core:data" "$root"
+
+root="$(make_copy static-garden-app-dep)"
+printf '\ndependencies {\n    implementation(project(":app"))\n}\n' >>"$root/feature/garden/build.gradle.kts"
+expect fail "static: :feature:garden build file depends on :app" "$root"
+
+root="$(make_copy static-feature-to-feature)"
+printf '\ndependencies {\n    implementation(project(":feature:focus"))\n}\n' >>"$root/feature/garden/build.gradle.kts"
+expect fail "static: :feature:garden build file depends on :feature:focus" "$root"
+
+root="$(make_copy static-focus-to-garden)"
+printf '\ndependencies {\n    implementation(project(":feature:garden"))\n}\n' >>"$root/feature/focus/build.gradle.kts"
+expect fail "static: :feature:focus build file depends on :feature:garden" "$root"
+
+root="$(make_copy static-room-garden)"
+dir="$root/feature/garden/src/main/java/org/synchz/focusgarden/feature/garden"
+mkdir -p "$dir"
+printf 'package org.synchz.focusgarden.feature.garden\n\nimport androidx.room.Query\n' >"$dir/Planted.kt"
+expect fail "static: import androidx.room in a :feature:garden source" "$root"
+
+root="$(make_copy static-room-garden-build)"
+printf '\ndependencies {\n    implementation(libs.androidx.room.runtime)\n}\n' >>"$root/feature/garden/build.gradle.kts"
+expect fail "static: Room library in the :feature:garden build file" "$root"
+
+root="$(make_copy static-history-data-dep)"
+printf '\ndependencies {\n    implementation(project(":core:data"))\n}\n' >>"$root/feature/history/build.gradle.kts"
+expect fail "static: :feature:history build file depends on :core:data" "$root"
+
+root="$(make_copy static-history-app-dep)"
+printf '\ndependencies {\n    implementation(project(":app"))\n}\n' >>"$root/feature/history/build.gradle.kts"
+expect fail "static: :feature:history build file depends on :app" "$root"
+
+root="$(make_copy static-history-to-focus)"
+printf '\ndependencies {\n    implementation(project(":feature:focus"))\n}\n' >>"$root/feature/history/build.gradle.kts"
+expect fail "static: :feature:history build file depends on :feature:focus" "$root"
+
+root="$(make_copy static-garden-to-history)"
+printf '\ndependencies {\n    implementation(project(":feature:history"))\n}\n' >>"$root/feature/garden/build.gradle.kts"
+expect fail "static: :feature:garden build file depends on :feature:history" "$root"
+
+root="$(make_copy static-room-history)"
+dir="$root/feature/history/src/main/java/org/synchz/focusgarden/feature/history"
+mkdir -p "$dir"
+printf 'package org.synchz.focusgarden.feature.history\n\nimport androidx.room.Query\n' >"$dir/Planted.kt"
+expect fail "static: import androidx.room in a :feature:history source" "$root"
+
+root="$(make_copy static-room-history-build)"
+printf '\ndependencies {\n    implementation(libs.androidx.room.runtime)\n}\n' >>"$root/feature/history/build.gradle.kts"
+expect fail "static: Room library in the :feature:history build file" "$root"
+
+root="$(make_copy static-missing-history)"
+rm "$root/feature/history/build.gradle.kts"
+expect fail "static: the :feature:history build file is missing" "$root"
+
+root="$(make_copy static-missing-garden)"
+rm "$root/feature/garden/build.gradle.kts"
+expect fail "static: the :feature:garden build file is missing" "$root"
+
+root="$(make_copy static-unknown-module)"
+mkdir -p "$root/feature/settings"
+cp "$root/feature/garden/build.gradle.kts" "$root/feature/settings/build.gradle.kts"
+printf 'include(":feature:settings")\n' >>"$root/settings.gradle.kts"
+expect fail "static: a new module the check does not know" "$root"
+
+root="$(make_copy static-unknown-include)"
+printf 'include(":feature:settings")\n' >>"$root/settings.gradle.kts"
+expect fail "static: settings includes a module the check does not know" "$root"
 
 root="$(make_copy static-missing-file)"
 rm "$root/core/domain/build.gradle.kts"

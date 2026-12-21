@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_title">History</string>
+    <string name="history_loading">Loading your history</string>
+    <string name="history_load_error">Your history could not be loaded. Nothing was lost: your saved sessions are still on this device.</string>
+    <string name="history_retry">Retry</string>
+    <string name="history_empty_title">No completed sessions yet</string>
+    <string name="history_empty_message">Sessions you finish show up here, with your daily focus for the last seven days.</string>
+    <string name="history_start_focusing">Start focusing</string>
+
+    <string name="history_lifetime_heading">All time</string>
+    <string name="history_lifetime_sessions_label">Sessions completed</string>
+    <string name="history_lifetime_focus_label">Total focus</string>
+
+    <string name="history_chart_heading">Last 7 days</string>
+    <string name="history_chart_summary">%1$s of focus in the last 7 days, %2$s.</string>
+    <!-- Spoken description of one bar: day, then focus time, then sessions. -->
+    <string name="history_bar_description">%1$s: %2$s, %3$s</string>
+    <string name="history_bar_description_today">Today, %1$s: %2$s, %3$s</string>
+
+    <string name="history_sessions_heading">Completed sessions</string>
+    <string name="history_unknown_date">Unknown date</string>
+    <string name="history_session_date_time">%1$s at %2$s</string>
+    <string name="history_session_duration">%1$s of focus</string>
+
+    <string name="history_duration_minutes">%1$d min</string>
+    <string name="history_duration_hours_minutes">%1$d h %2$d min</string>
+    <plurals name="history_spoken_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="history_spoken_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <string name="history_spoken_hours_minutes">%1$s %2$s</string>
+    <plurals name="history_session_count">
+        <item quantity="one">%d session</item>
+        <item quantity="other">%d sessions</item>
+    </plurals>
+
+    <plurals name="history_unreadable_notice">
+        <item quantity="one">%d saved session could not be read. It is not counted in any total.</item>
+        <item quantity="other">%d saved sessions could not be read. They are not counted in any total.</item>
+    </plurals>
+    <plurals name="history_unknown_date_notice">
+        <item quantity="one">%d older session has no recorded date. It counts in the totals but not in the chart.</item>
+        <item quantity="other">%d older sessions have no recorded date. They count in the totals but not in the chart.</item>
+    </plurals>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Navigation icon for Garden: a sprout with two leaves. Tinted by the navigation bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M11,10h2v11h-2z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M11.5,11.5C11.5,7.5 8.5,4.5 3.5,4.5C3.5,8.5 6.5,11.5 11.5,11.5z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12.5,13.5C12.5,8.5 15.5,5 20.5,5C20.5,10 17.5,13.5 12.5,13.5z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M6,20h12v2H6z" />
+</vector>

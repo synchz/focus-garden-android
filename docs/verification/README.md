@@ -50,6 +50,8 @@ Approved by:
 - [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
 - [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)
 - [FG-04: Focus screen polish](FG-04-focus-polish.md)
+- [FG-05: Garden screen and Garden and History rules](FG-05-garden-and-history-rules.md)
+- [FG-06: History screen, three tab navigation and API 34 emulator gate](FG-06-history-and-navigation.md)
 - [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
 - [Phone checklist before main](real-device-check.md)
 - [Physical device check (2026-12-07)](physical-device-check-2026-12-07.md)
