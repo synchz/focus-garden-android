@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="garden_title">Garden</string>
+    <string name="garden_loading">Loading your garden</string>
+    <string name="garden_load_error">Your garden could not be loaded.</string>
+    <string name="garden_retry">Retry</string>
+    <string name="garden_empty_title">Your garden is waiting</string>
+    <string name="garden_empty_message">Each focus session you complete plants something here. Finish your first session to plant a seed.</string>
+    <string name="garden_empty_illustration">An empty seed bed</string>
+    <string name="garden_start_focusing">Start focusing</string>
+    <plurals name="garden_lifetime_count">
+        <item quantity="one">%d plant grown</item>
+        <item quantity="other">%d plants grown</item>
+    </plurals>
+    <plurals name="garden_showing_recent">
+        <item quantity="one">Showing %1$d most recent plant of %2$d</item>
+        <item quantity="other">Showing the %1$d most recent of %2$d plants</item>
+    </plurals>
+    <plurals name="garden_unreadable_notice">
+        <item quantity="one">%d saved session could not be read, so it has no plant.</item>
+        <item quantity="other">%d saved sessions could not be read, so they have no plants.</item>
+    </plurals>
+    <string name="garden_summary">In view: %1$s</string>
+    <string name="garden_summary_separator">, </string>
+    <plurals name="garden_count_seed">
+        <item quantity="one">%d seed</item>
+        <item quantity="other">%d seeds</item>
+    </plurals>
+    <plurals name="garden_count_sprout">
+        <item quantity="one">%d sprout</item>
+        <item quantity="other">%d sprouts</item>
+    </plurals>
+    <plurals name="garden_count_sapling">
+        <item quantity="one">%d sapling</item>
+        <item quantity="other">%d saplings</item>
+    </plurals>
+    <plurals name="garden_count_mature_tree">
+        <item quantity="one">%d mature tree</item>
+        <item quantity="other">%d mature trees</item>
+    </plurals>
+    <string name="garden_stage_seed">Seed</string>
+    <string name="garden_stage_sprout">Sprout</string>
+    <string name="garden_stage_sapling">Sapling</string>
+    <string name="garden_stage_mature_tree">Mature tree</string>
+    <string name="garden_plant_minutes">%1$d min</string>
+    <plurals name="garden_focus_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="garden_plant_description">%1$s, %2$s of focus, completed %3$s</string>
+    <string name="garden_plant_description_unknown_date">%1$s, %2$s of focus, date unknown</string>
+</resources>

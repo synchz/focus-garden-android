@@ -13,37 +13,40 @@ Focus Garden is an offline-first Android app built with Kotlin and Jetpack Compo
 - Maintained by one developer at first.
 - The app is a public demonstration of android-agent-toolkit, so module boundaries must be enforced by the compiler, not only by convention, and each check must be reproducible.
 - The Focus feature first ran on an in-memory repository. Room persistence and process death recovery arrived in FG-03 (see "Persistence and process death" below).
+- The Garden feature and the pure Garden and History rules arrived in FG-05 (see "Garden and History rules" below).
 
 At the start of this change the repository held a README and no build files, no earlier architecture records and no other decisions to preserve.
 
 ## Decision
 
-Use a layered multi-module structure with four modules: `:app`, `:feature:focus`, `:core:domain` and `:core:data`. This is the five-module reference variant with `:core:designsystem` deferred.
+Use a layered multi-module structure: `:app`, one module per feature (`:feature:focus`, and since FG-05 `:feature:garden`), `:core:domain` and `:core:data`. This is the five-module reference variant with `:core:designsystem` deferred. It started with four modules; `:feature:garden` was added under rule 5 below without changing any other boundary.
 
 ### Module graph
 
 | Module | Plugins | Responsibility | May depend on |
 |---|---|---|---|
-| `:app` | Android application, Kotlin Android, Compose compiler, Hilt, KSP | Application class, single activity, Compose theme (`ui/theme`), Hilt module that binds implementations to contracts | `:feature:focus`, `:core:domain`, `:core:data` |
+| `:app` | Android application, Kotlin Android, Compose compiler, Hilt, KSP | Application class, single activity, Compose theme (`ui/theme`), Hilt module that binds implementations to contracts, backup and offline manifest policy | `:feature:focus`, `:feature:garden`, `:core:domain`, `:core:data` |
 | `:feature:focus` | Android library, Kotlin Android, Compose compiler, Hilt, KSP | Focus screen, state holder (`@HiltViewModel`), UI state | `:core:domain` |
-| `:core:domain` | Kotlin JVM | Models, repository contract, clock abstractions (`Clock`, `WallClock`, `BootIdentity`), pure session rules and restore timing | no project module |
+| `:feature:garden` | Android library, Kotlin Android, Compose compiler, Hilt, KSP | Garden screen, state holder (`@HiltViewModel`), UI state, plant drawings | `:core:domain` |
+| `:core:domain` | Kotlin JVM | Models, repository contract, clock abstractions (`Clock`, `WallClock`, `BootIdentity`), pure session rules and restore timing, pure Garden and History derivations (`PlantStage`, `GardenRules`, `HistoryRules`) | no project module |
 | `:core:data` | Android library, Kotlin Android, KSP, Room plugin | Room database, internal `RoomFocusRepository`, public `FocusRepositoryFactory`, in-memory reference repository, JVM clock | `:core:domain` |
 
 ```
-:app --> :feature:focus --> :core:domain
- |                              ^
- +--------> :core:data ---------+
- +--------------------------------> :core:domain
+:app --> :feature:focus ---> :core:domain
+ |                              ^  ^
+ +-----> :feature:garden -------+  |
+ +--------> :core:data ------------+
+ +---------------------------------> :core:domain
 ```
 
 ### Dependency rules
 
 1. `:core:domain` applies only the Kotlin JVM plugin and has no `project(...)` dependency. Android, AndroidX, Compose, Hilt and persistence types cannot be imported there, so a violation is a compile error.
-2. `:feature:focus` never depends on `:core:data` or on another feature. It sees domain contracts only.
+2. A feature module (`:feature:focus`, `:feature:garden`) depends on `:core:domain` only: never on `:core:data`, `:app` or another feature. It sees domain contracts only. A feature that needs to lead to another one exposes an event (for example `GardenRoute(onStartFocusing = ...)`) and `:app` wires it.
 3. `:core:data` has `:core:domain` as its only project dependency. It is an Android library with Room and KSP, and has no Hilt dependency. Room is an `implementation` dependency and its types are `internal`, so no other module can compile against Room. `RoomFocusRepository` is `internal`, and `:app` gets a `FocusSessionRepository` only through the public `FocusRepositoryFactory.create(...)`, which returns the domain contract. Hilt is not used in `:core:data`.
 4. Only `:app` sees both contracts and implementations. All bindings live in `:app` (`di/DataModule.kt`).
-5. A future `:feature:garden` or `:feature:history` follows rule 2 and is joined to the others only in `:app`.
-6. `:feature:focus` and `:core:domain` never reference `androidx.room`, in build files or sources. `.github/scripts/check-architecture.sh` fails if they do, and also if `:app` references Room (see "Checks that show the structure holds" for the full list it enforces).
+5. A new feature module (`:feature:garden` in FG-05, a future `:feature:history`) follows rule 2 and is joined to the others only in `:app`. It is added to `feature_modules` in `.github/scripts/check-architecture.sh` in the same change, which then holds it to every feature rule; until then the check fails on the unknown module.
+6. Feature modules and `:core:domain` never reference `androidx.room`, in build files or sources. `.github/scripts/check-architecture.sh` fails if they do, and also if `:app` references Room (see "Checks that show the structure holds" for the full list it enforces).
 
 ### Choices recorded
 
@@ -52,11 +55,23 @@ Use a layered multi-module structure with four modules: `:app`, `:feature:focus`
 - Time: `Clock` in domain exposes monotonic elapsed milliseconds. `ElapsedRealtimeClock` in `:app` implements it with `SystemClock.elapsedRealtime()`, which keeps counting while the device sleeps. `NanoTimeClock` in data (`System.nanoTime()`) stays as a plain JVM implementation, but it is not bound in the app because it stops in deep sleep on Android. `WallClock` (`System.currentTimeMillis()`), `BootIdentity` (`Settings.Global.BOOT_COUNT`) and `ZoneProvider` (`java.time.ZoneId`) are domain interfaces with Android implementations in `:app`. The wall clock and zone are used only to attribute history. `BootIdentity` is used only to confirm a restart is in the same boot.
 - Use cases: none yet. The only operations are plain repository calls, and a use case that forwards one call would add nothing. The session state machine is a set of pure functions, `FocusRules`, in `:core:domain`, and the repository applies them atomically, so no use case is needed for it. A use case is added when a rule appears that spans more than one repository.
 - Theme: `FocusGardenTheme` lives in `:app/ui/theme` (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`): full Material 3 light and dark schemes, a defined type scale and shapes, no dynamic color so the colors are the same on every device. `:feature:focus` reads `MaterialTheme` roles only (colors, typography, shapes). It never imports from `:app`. A small internal `FocusSpacing` object in `:feature:focus` holds spacing and size steps, because the feature cannot see the theme module. The window background in `res/values*/colors.xml` duplicates the Compose background so the launch window matches the first frame, and a unit test keeps the two equal.
-- `:core:designsystem` stays deferred (FG-04). The theme is consumed by one feature through `MaterialTheme` and the spacing object is used by one feature, so a module would be a placeholder with no second consumer. The trigger is unchanged: add the module when a second feature needs shared UI, and then move the spacing object and any shared components there, updating this record first.
+- `:core:designsystem` stays deferred (FG-04, revisited in FG-05). The theme is consumed by one feature through `MaterialTheme` and the spacing object is used by one feature, so a module would be a placeholder with no second consumer. The trigger is unchanged: add the module when a second feature needs shared UI, and then move the spacing object and any shared components there, updating this record first. FG-05: `:feature:garden` is the second feature. What it shares with Focus is small and has no shared component yet: the spacing steps (`GardenSpacing` repeats the `FocusSpacing` values) and the 20-line reduced motion reader. Both are repeated in the feature, marked as such in their source, so this step adds no module. The trigger is now close: the bottom navigation (Epic 4) or the History screen, whichever first shares a component, creates `:core:designsystem` and moves both helpers there.
 - Reduced motion (FG-04): `FocusScreen`, `TimerRing` and the completion animation take a stateless `reduceMotion: Boolean`. Only `FocusRoute`, the stateful entry, derives it from `Settings.Global.ANIMATOR_DURATION_SCALE == 0f` and refreshes it when the screen resumes. With it set nothing animates: the ring shows each tick as a step and the completion shows a finished state.
 - Animation rules (FG-04): the ring moves linearly between ticks toward the value expected at the next tick while counting down (asserted by unit and Compose tests, not visually reviewed), and snaps without animation when the session changes. Pausing can step the ring back by less than one tick. The sprout animation is covered by tests and a CI recording, not visually reviewed. The completion animation plays at most once per completion id. The last celebrated id is saved with `rememberSaveable`, and the animation plays only when the screen watched a session run in the same composition, so rotation, recreation and process restore never replay it. This is state of the animation only. It reads no clock and changes nothing in the domain or the data layer, so it stays in the composition and not in the ViewModel. The only ViewModel change is that `FocusUiState` carries `completionId`.
 - Test only API (FG-04): `FocusSemanticsKeys` in `:feature:focus` is public so Compose tests in `:app` can read the ring progress and the celebration growth. They are not read by accessibility services. The Compose tests of the Focus screen live in `:app/src/androidTest` because CI already runs that module on the emulator and `:app` owns the real theme. When a second feature arrives they should move next to their feature.
 - Build files repeat `compileSdk`, `minSdk` and the JVM target 17 across the three Android and JVM module groups. Convention plugins are deferred until the duplication costs more than it clarifies.
+
+## Garden and History rules
+
+Added by FG-05. Plants and history are derived, never stored.
+
+- No plants table and no schema change: Room stays at version 2 with its migration from 1. Every plant is computed from a `CompletedSession`, so the garden cannot drift from the history, and nothing needs migrating.
+- `PlantStage` (`:core:domain`): the stage depends only on the focused time. Under 15 minutes is a seed, under 25 a sprout, under 50 a sapling, 50 or more a mature tree, so the four presets map one to one onto the four stages.
+- `GardenRules` (`:core:domain`, pure): one plant per completed session id (deduplicated, and a record without positive focused time grows nothing). The active, paused, cancelled and interrupted sessions have no completion record, so they grow nothing. Appearance (variant and a small horizontal offset) comes from the session id alone through a fixed SplitMix64 mixer, with pinned values in a unit test, so recreation, process restart and an app update draw the same garden. No `Random`, no clock. At most 28 plants are shown, newest recorded first (record time descending, undated legacy records last, session id breaking ties), with the lifetime count and the number hidden. `unreadableCompletedCount` is carried through and grows no plant.
+- `HistoryRules` (`:core:domain`, pure): seven consecutive local dates ending with today, built with `LocalDate.minusDays`, so a daylight saving day never skips or repeats a date. A session belongs to its stored `recordedLocalDate`, never recomputed from the epoch time. Days without completions are zero. Legacy records without a date count in the lifetime totals, are flagged with an unknown date and are left out of the chart. The caller passes today's date, so the rules read no clock. The History screen (Epic 3) consumes it; no screen uses it yet.
+- `:feature:garden`: `GardenViewModel` maps `FocusSessionRepository.state` through `GardenUiState.from` on every snapshot, so a completion anywhere shows at once. Loading and Failed are separate states and never shown as an empty garden. Retry calls `FocusSessionRepository.retry()`. On returning to the foreground it calls `completeIfExpired()` (idempotent in the repository) so a session that ended in the background grows its plant. The screen is stateless (`GardenScreen(state, onStartFocusing, onRetry, reduceMotion)`); the plant sway is decorative, off with reduced motion, and its angle is read only in the draw phase.
+- Navigation: `:app` depends on `:feature:garden`, but no destination shows it yet. The bottom navigation (Epic 4) adds it, together with the navigation-compose entry in the version catalog.
+- Offline and backup: the app requests no network permission. `android:allowBackup="false"` stays, and `android:dataExtractionRules` (API 31+, cloud backup and device transfer) and `android:fullBackupContent` (API 26 to 30) exclude the database and every other domain, because `allowBackup="false"` alone does not stop a device-to-device transfer on API 31 and later. `OfflinePolicyTest` in `:app` checks the manifests of every module and both rule files.
 
 ## Variant selected and why
 
@@ -127,13 +142,13 @@ CI builds and runs this combination (Hilt 2.57.2 and Room 2.8.5 under KSP 2.2.21
 
 - Sessions and history survive process death within the same boot. The in-memory repository was replaced by Room by changing the binding in `:app` and the data module. `:feature:focus` did not change its dependencies or its module boundaries, but its sources did change: the `FocusScreen` test tag semantics in round 1, and in round 2 the Loading state, the Error state with Retry, operation error text, and the interruption notice with its Dismiss button.
 - `:core:data` is now an Android library with KSP. It has no `test` task. Its database tests are instrumented tests that need the emulator, and the shared repository contract tests (in `:core:domain` test fixtures) run against both repositories.
-- Four modules means four build files and some repeated configuration, accepted for the enforced boundaries.
+- Five modules (four before FG-05) means five build files and some repeated configuration, accepted for the enforced boundaries.
 - The Focus screen drives the timer engine: start, pause, resume, cancel (after a confirmation) and completion, on the Room repository. If a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
 - Checks in this repository show that boundaries are declared and compile. They do not show the design is right for the product.
 
 ## Deferred
 
-`:core:designsystem`, Garden and History features, navigation between destinations, use cases, convention plugins. The launcher icon was added in FG-04.
+`:core:designsystem` (trigger close, see "Choices recorded"), the History screen, navigation between destinations (so the Garden screen is not reachable in the app yet), use cases, convention plugins. The launcher icon was added in FG-04. The Garden feature and the History rules were added in FG-05.
 
 ## Open questions and assumptions
 
@@ -151,13 +166,14 @@ The scaffold branch was merged into the FG-02 branch. The emulator job runs the 
 | Rule | How to check |
 |---|---|
 | Domain is Android-free | `core/domain/build.gradle.kts` applies only the Kotlin JVM plugin. `./gradlew :core:domain:dependencies --configuration compileClasspath` lists no `androidx`, `com.android` or persistence artifacts |
-| Feature does not see data | No `project(":core:data")` in `feature/focus/build.gradle.kts` |
+| Features see domain only | The only `project(...)` in `feature/focus/build.gradle.kts` and `feature/garden/build.gradle.kts` is `:core:domain`, and their resolved compile classpaths hold no other project module |
 | Data depends only on domain | Its only `project(...)` dependency is `:core:domain` |
 | Wiring works | `./gradlew :app:assembleDebug` succeeds and the app launches to the Focus screen |
-| Room stays in `:core:data` | `.github/scripts/check-architecture.sh` fails if `:feature:focus` or `:core:domain` reference `androidx.room`, if `:app` declares or imports it, if the `:feature:focus` or `:app` compile classpath holds it, if `:core:data` exposes it with `api(...)`, or if a declaration in its `room` package is not `internal` |
+| Room stays in `:core:data` | `.github/scripts/check-architecture.sh` fails if a feature module or `:core:domain` references `androidx.room`, if `:app` declares or imports it, if a feature or the `:app` compile classpath holds it, if `:core:data` exposes it with `api(...)`, or if a declaration in its `room` package is not `internal` |
 | The check itself works | `.github/scripts/test-check-architecture.sh` plants violations and expects the check to fail on each |
 | Tests | `./gradlew :core:domain:test testDebugUnitTest` for JVM tests (including the contrast, window color and Focus helper tests in `:app` and `:feature:focus`), `./gradlew connectedDebugAndroidTest` for the `:app` and Room tests on an emulator |
-| Theme tokens only in the feature | `feature/focus` has no import from `org.synchz.focusgarden.ui.theme` and no `project(":app")`. Convention, plus the architecture check for the dependency |
+| Theme tokens only in the feature | `feature/focus` and `feature/garden` have no import from `org.synchz.focusgarden.ui.theme` and no `project(":app")`. Convention, plus the architecture check for the dependency |
+| No plants table | Room schema version stays 2 and `core/data/schemas` gains no file. Plants come from `GardenRules` |
 | Schema is committed | CI step "Check exported Room schema is committed" fails when the exported schema is missing, changed or not committed |
 
-What `check-architecture.sh` enforces automatically: the module dependency rules (domain has no project or Android, AndroidX, Hilt, Dagger or KSP dependency, data depends only on domain, feature depends on neither data nor app, nothing depends on app), Room confined to `:core:data` (sources, build files, compile classpaths, no `api(...)`), `internal` declarations in the Room package, and coverage of every module build file. Not enforced by it, kept by convention and tests: injected clocks and dispatchers, no wall clock timing, bindings only in `:app` (the script does not check where bindings live), stateless composables, and the use of the factory instead of constructing the repository.
+What `check-architecture.sh` enforces automatically: the module dependency rules (domain has no project or Android, AndroidX, Hilt, Dagger or KSP dependency, data depends only on domain, each feature in `feature_modules` depends only on domain, statically and on its resolved classpath, nothing depends on app), Room confined to `:core:data` (sources, build files, compile classpaths, no `api(...)`), `internal` declarations in the Room package, and coverage of every module build file and every module included in `settings.gradle.kts`. Not enforced by it, kept by convention and tests: injected clocks and dispatchers, no wall clock timing, bindings only in `:app` (the script does not check where bindings live), stateless composables, and the use of the factory instead of constructing the repository.

@@ -18,5 +18,6 @@ rootProject.name = "focus-garden"
 
 include(":app")
 include(":feature:focus")
+include(":feature:garden")
 include(":core:domain")
 include(":core:data")

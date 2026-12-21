@@ -40,6 +40,7 @@ kotlin {
 dependencies {
     // :app is the only module that sees both the contracts and their implementations.
     implementation(project(":feature:focus"))
+    implementation(project(":feature:garden"))
     implementation(project(":core:domain"))
     implementation(project(":core:data"))
 

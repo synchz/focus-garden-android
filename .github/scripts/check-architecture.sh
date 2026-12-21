@@ -6,7 +6,8 @@
 # Two layers:
 #   1. Static: project(...) dependencies and library aliases in each module's build file.
 #   2. Resolved: the :core:domain compile classpath must hold no android, androidx or
-#      com.google.dagger artifact, and the :feature:focus and :app compile classpath no androidx.room.
+#      com.google.dagger artifact, the feature and :app compile classpaths no androidx.room, and a
+#      feature compile classpath no :core:data, :app or other feature.
 #      Needs Gradle; skipped with --static-only.
 #
 # Environment:
@@ -67,10 +68,18 @@ tree_hits() {
 
 domain=core/domain/build.gradle.kts
 data=core/data/build.gradle.kts
-feature=feature/focus/build.gradle.kts
 app=app/build.gradle.kts
+# Feature modules. Each one is held to the same rules, statically and on its resolved classpath.
+feature_modules=(:feature:focus :feature:garden)
+feature_files=()
+feature_dirs=()
+for module in "${feature_modules[@]}"; do
+  dir="$(tr ':' '/' <<<"${module#:}")"
+  feature_dirs+=("$dir")
+  feature_files+=("$dir/build.gradle.kts")
+done
 
-for file in settings.gradle.kts build.gradle.kts "$domain" "$data" "$feature" "$app"; do
+for file in settings.gradle.kts build.gradle.kts "$domain" "$data" "${feature_files[@]}" "$app"; do
   [ -r "$file" ] || fail_hard "expected file $file is missing under $ROOT"
 done
 
@@ -89,23 +98,23 @@ for dep in $(project_deps "$data"); do
   [ "$dep" = ":core:domain" ] || fail ":core:data depends on $dep (only :core:domain is allowed)"
 done
 
-# Rule 3: :feature:focus depends on neither :core:data nor :app.
-for dep in $(project_deps "$feature"); do
-  case "$dep" in
-    :core:data | :app) fail ":feature:focus depends on $dep" ;;
-  esac
+# Rule 3: a feature depends on :core:domain only: never on :core:data, :app or another feature.
+for i in "${!feature_modules[@]}"; do
+  for dep in $(project_deps "${feature_files[$i]}"); do
+    [ "$dep" = ":core:domain" ] || fail "${feature_modules[$i]} depends on $dep (only :core:domain is allowed)"
+  done
 done
 
 # Rule 4: nothing depends on :app.
-for file in "$domain" "$data" "$feature"; do
+for file in "$domain" "$data" "${feature_files[@]}"; do
   if matches '^:app$' "$(project_deps "$file")"; then
     fail "$file depends on :app"
   fi
 done
 
-# Rule 5: Room stays inside :core:data. :feature:focus and :core:domain must not mention it in build
+# Rule 5: Room stays inside :core:data. Feature modules and :core:domain must not mention it in build
 # files or sources, and :app must not declare a Room library or plugin in its build file.
-for dir in feature/focus core/domain; do
+for dir in "${feature_dirs[@]}" core/domain; do
   if tree_hits "$room_pattern" "$dir"; then
     printf '%s\n' "$HITS" >&2
     fail "$dir references androidx.room (Room lives in :core:data only)"
@@ -142,8 +151,24 @@ fi
 # Every module build file must be covered by a rule above.
 for file in $(find . -name build.gradle.kts -not -path './build/*' -not -path '*/build/*' | sed 's|^\./||' | sort); do
   case "$file" in
-    build.gradle.kts | "$app" | "$domain" | "$data" | "$feature") ;;
-    *) fail "unchecked module build file: $file (add it to check-architecture.sh)" ;;
+    build.gradle.kts | "$app" | "$domain" | "$data") ;;
+    *)
+      covered=0
+      for feature_file in "${feature_files[@]}"; do
+        [ "$file" != "$feature_file" ] || covered=1
+      done
+      [ "$covered" -eq 1 ] || fail "unchecked module build file: $file (add it to check-architecture.sh)"
+      ;;
+  esac
+done
+
+# Every included module must be one the rules above know, so a module is never added unchecked.
+included="$(code_lines settings.gradle.kts | grep -oE 'include\("[^"]+"\)' | sed -E 's/include\("([^"]+)"\)/\1/' | sort -u || true)"
+[ -n "$included" ] || fail_hard "settings.gradle.kts includes no module"
+for module in $included; do
+  case " :app :core:domain :core:data ${feature_modules[*]} " in
+    *" $module "*) ;;
+    *) fail "settings.gradle.kts includes $module, which check-architecture.sh does not check" ;;
   esac
 done
 
@@ -166,13 +191,18 @@ resolve_classpath() {
 
 # Resolved classpath checks. Need Gradle.
 if [ "${1:-}" != "--static-only" ]; then
-  for module in :feature:focus :app; do
+  for module in "${feature_modules[@]}" :app; do
     resolve_classpath "$module" debugCompileClasspath
     if matches 'androidx\.room' "$CLASSPATH_OUT"; then
       fail "$module compile classpath contains androidx.room"
     fi
-    if [ "$module" = ":feature:focus" ] && matches '^[|+\\ -]*project :core:data' "$CLASSPATH_OUT"; then
-      fail ":feature:focus compile classpath contains :core:data"
+    if [ "$module" != ":app" ]; then
+      # A feature sees :core:domain and no other project module.
+      other_projects="$(grep -oE '^[|+\\ -]*project :[A-Za-z0-9:_-]+' <<<"$CLASSPATH_OUT" \
+        | sed -E 's/.*project //' | grep -vxF ':core:domain' | sort -u || true)"
+      if [ -n "$other_projects" ]; then
+        fail "$module compile classpath contains $(tr '\n' ' ' <<<"$other_projects")"
+      fi
     fi
   done
   resolve_classpath :core:domain compileClasspath

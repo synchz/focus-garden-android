@@ -7,7 +7,7 @@ Focus Garden is an offline-first Android app (Kotlin, Jetpack Compose) that turn
 - Application ID: `org.synchz.focusgarden`
 - Min SDK 26, target SDK 36, compile SDK 36, JDK 17
 
-Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a countdown ring that moves linearly between ticks (asserted by unit and Compose tests, not visually reviewed; pausing can step it back by less than one tick), a reduced motion fallback, a one time completion animation (covered by tests and a CI recording, not visually reviewed), accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. Not built yet: Garden, History, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
+Current status: the four-module structure is in place and the Focus screen works (presets, start, pause, resume, cancel with confirmation, completion once, rotation and landscape layout) on a Room database. FG-04 polished it: light and dark themes, a countdown ring that moves linearly between ticks (asserted by unit and Compose tests, not visually reviewed; pausing can step it back by less than one tick), a reduced motion fallback, a one time completion animation (covered by tests and a CI recording, not visually reviewed), accessibility semantics, layouts meant to hold at 200% font scale and an adaptive launcher icon. Sessions survive process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit and a one time notice. The screen shows Loading until the stored state is known and an Error state with Retry on storage failures. FG-05 added the pure Garden and History rules in `:core:domain` (`PlantStage`, `GardenRules`, `HistoryRules`) and the `:feature:garden` module (Garden screen and ViewModel, unit tested only). No destination shows the Garden yet: navigation is a later step. Not built yet: navigation, the History screen, release. FG-04 UI checks run in CI only (Compose tests on an API 34 emulator). No physical device run, no TalkBack run and no real reboot test have been done. Do not describe those as done.
 
 ## Modules
 
@@ -15,26 +15,27 @@ Recorded in `docs/architecture/001-architecture-decision.md`. Read it before add
 
 | Module | Kind | May depend on |
 |---|---|---|
-| `:app` | Android application (Hilt, KSP) | `:feature:focus`, `:core:domain`, `:core:data` |
+| `:app` | Android application (Hilt, KSP) | `:feature:focus`, `:feature:garden`, `:core:domain`, `:core:data` |
 | `:feature:focus` | Android library (Compose, Hilt, KSP) | `:core:domain` |
+| `:feature:garden` | Android library (Compose, Hilt, KSP) | `:core:domain` |
 | `:core:domain` | Pure Kotlin JVM | no project module |
 | `:core:data` | Android library (Room, KSP, no Hilt) | `:core:domain` |
 
 Rules:
 
 - `:core:domain` has no Android, Compose, Hilt or persistence dependency.
-- `:feature:focus` never depends on `:core:data` or on another feature.
+- A feature module depends on `:core:domain` only: never on `:core:data`, `:app` or another feature. Cross-feature navigation is an event that `:app` wires.
 - Only `:app` binds contracts to implementations (`di/DataModule.kt`).
-- No `:core:designsystem` yet. Add it when a second feature needs shared UI.
+- No `:core:designsystem` yet. Garden repeats two small helpers from Focus (spacing steps, reduced motion reader); the first shared component moves them into it (see the decision record).
 - `RoomFocusRepository` is `internal` to `:core:data`. Other modules get a `FocusSessionRepository` from `FocusRepositoryFactory`.
 
 `.github/scripts/check-architecture.sh` enforces these automatically (it fails closed, and `.github/scripts/test-check-architecture.sh` tests it with planted violations):
 
 - `:core:domain` has no project dependency and no Android, AndroidX, Hilt, Dagger or KSP plugin or library in its build file, and its compile classpath holds none of them.
 - `:core:data` depends on no project other than `:core:domain`.
-- `:feature:focus` depends on neither `:core:data` nor `:app`, and nothing depends on `:app`.
-- Room stays in `:core:data`: `:feature:focus` and `:core:domain` do not mention `androidx.room`, `:app` declares and imports no Room, the `:feature:focus` and `:app` compile classpaths hold no `androidx.room`, `:core:data` does not expose Room with `api(...)`, and every declaration in its `room` package is `internal`.
-- Every module build file is covered by a rule, so a new module fails the check until the script knows it.
+- Each module in `feature_modules` (`:feature:focus`, `:feature:garden`) depends on no project other than `:core:domain`, in its build file and on its resolved compile classpath, and nothing depends on `:app`.
+- Room stays in `:core:data`: the feature modules and `:core:domain` do not mention `androidx.room`, `:app` declares and imports no Room, the feature and `:app` compile classpaths hold no `androidx.room`, `:core:data` does not expose Room with `api(...)`, and every declaration in its `room` package is `internal`.
+- Every module build file and every module included in `settings.gradle.kts` is covered by a rule, so a new module fails the check until the script knows it.
 
 Everything else described here (injected clocks, no wall clock timing, stateless composables, bindings only in `:app`) is a convention kept by code and tests, not by that script.
 
@@ -48,6 +49,9 @@ All paths are under the module's `src/main`.
 - Database: Room schema version 2 with a migration from 1. Schema JSON files are committed under `core/data/schemas` and CI checks them. Change the database only together with the new schema file.
 - Restore after process death: `RestoreTiming` in `:core:domain`. The monotonic clock is used only when the boot is confirmed to be the same. After a reboot, or when the boot cannot be confirmed, the session is interrupted with no credit. The wall clock never adds focus time; it is used only to attribute history.
 - History: a completed session stores its start time, record time and the local date at record time.
+- Garden and History rules: `PlantStage`, `GardenRules` (`GardenPlant`, `GardenSnapshot`) and `HistoryRules` (`DailyFocusBucket`, `HistoryEntry`, `HistorySnapshot`) in `:core:domain`. Pure, derived from `CompletedSession` records: there is no plants table and the schema stays at version 2. Plant appearance comes from the session id only. At most 28 plants are shown. History attributes a session to its stored `recordedLocalDate` and takes today's date as a parameter.
+- Garden UI: `GardenRoute`, `GardenScreen`, `GardenUiState` (Loading, Failed, Ready.Empty, Ready.Populated), `GardenViewModel`, `PlantArt`, `GardenSpacing`, `GardenTestTags` in `:feature:garden`. Unit tests: `GardenViewModelTest`.
+- Offline and backup: no network permission; `allowBackup="false"`, `res/xml/data_extraction_rules.xml` and `res/xml/backup_rules.xml` in `:app` exclude all app data from cloud backup and device transfer. `OfflinePolicyTest` checks it.
 - Background completion: if a session expires while the app is in the background, its completion is reconciled when the app returns to the foreground, if it has not already been recorded.
 - Clock: `Clock` in `:core:domain`. `ElapsedRealtimeClock` (`SystemClock.elapsedRealtime()`) in `:app` is the bound one. `NanoTimeClock` in `:core:data` is not bound, because it stops in deep sleep on Android.
 - ViewModel and ticker: `FocusViewModel` in `:feature:focus`. The ticker only triggers a redraw and asks the repository to complete an expired session. Remaining time is recomputed from the clock.
@@ -56,7 +60,7 @@ All paths are under the module's `src/main`.
 - Motion: the screen takes a stateless `reduceMotion` flag. `FocusRoute` derives it from `Settings.Global.ANIMATOR_DURATION_SCALE == 0f` and refreshes it on resume. With it set nothing animates. The completion animation plays once per completion id (saved with `rememberSaveable`) and only when the screen watched the session run, so rotation, recreation and process restore never replay it.
 - Test only semantics keys: `FocusSemanticsKeys` (ring progress, celebration growth). They are not read by accessibility services.
 - Launcher icon: vector drawables and `mipmap-anydpi-v26` in `:app`, with a monochrome layer.
-- Test tags: `FocusTestTags` in `:feature:focus`. Use them in UI tests.
+- Test tags: `FocusTestTags` in `:feature:focus` and `GardenTestTags` in `:feature:garden`. Use them in UI tests.
 - Instrumented tests: `app/src/androidTest` (`LaunchSmokeTest`, `CancelConfirmationTest`, `RotationTest`, and the FG-04 Compose tests `FocusScreenLayoutTest`, `FocusScreenAccessibilityTest`, `FocusScreenMotionTest`, `ThemeSchemeTest`, which draw `FocusScreen` from a fake state) and `core/data/src/androidTest` (Room, restart, migration and failure tests). Shared repository contract tests live in `:core:domain` test fixtures and run against both repositories.
 
 ## Coding rules
@@ -108,7 +112,7 @@ Local plugin: treat the toolkit clone as a versioned dependency at the recorded 
 
 - Base package: `org.synchz.focusgarden`
 - Build: `./gradlew :app:assembleDebug`
-- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task). This also runs the JVM tests in `:feature:focus` and `:app`
+- Unit tests: `./gradlew :core:domain:test testDebugUnitTest` (`:core:data` is an Android library, so it has no `test` task). This also runs the JVM tests in `:feature:focus`, `:feature:garden` and `:app`
 - Lint: `./gradlew lintDebug`
 - Instrumented tests in `:app` and `:core:data` (needs a running emulator or device): `./gradlew connectedDebugAndroidTest`
 - Architecture check: `.github/scripts/check-architecture.sh`. Its test: `.github/scripts/test-check-architecture.sh`
