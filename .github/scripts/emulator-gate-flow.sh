@@ -88,7 +88,7 @@ shot() {
   adb exec-out screencap -p > "$(printf '%s/screenshot-%02d-%s.png' "$OUT" "$SHOT" "$1")" 2>/dev/null || true
 }
 
-dump_ui() {
+dump_raw() {
   local target="$1" attempt
   for attempt in 1 2 3 4 5; do
     if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 \
@@ -98,6 +98,29 @@ dump_ui() {
     sleep 1
   done
   fail "uiautomator dump failed after 5 attempts"
+}
+
+# Dumps the UI to $1. When another package's ANR or crash dialog (android:id/aerr_close) covers the
+# screen, as Pixel Launcher's can on API 36 right after a reboot, the dump shows only that dialog:
+# it is logged, saved, closed and the dump is taken again. A dialog of this app is an app fault and
+# fails the stage.
+dump_ui() {
+  local target="$1" attempt focus pkg
+  dump_raw "$target"
+  for attempt in 1 2 3; do
+    grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null || return 0
+    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | tr -d '\r' || true)"
+    pkg="$(echo "$focus" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1)"
+    cp "$target" "$OUT/system-dialog-$(date +%s)-$attempt.xml" 2>/dev/null || true
+    [ "$pkg" = "$PACKAGE" ] && fail "$PACKAGE shows its own ANR or crash dialog (${focus})"
+    log "NOTE: closing a system dialog of another package (${pkg:-unknown}): ${focus}"
+    tap_node "$target" android:id/aerr_close
+    sleep 2
+    dump_raw "$target"
+  done
+  grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null \
+    && fail "a system dialog (${pkg:-unknown package}) still covers the screen after 3 attempts to close it"
+  return 0
 }
 
 node_center() {
@@ -298,7 +321,9 @@ done
 log "boot completed; boot_count=$(adb shell settings get global boot_count | tr -d '\r')"
 sleep 5
 adb shell input keyevent KEYCODE_WAKEUP
-adb shell input keyevent 82
+# Not KEYCODE_MENU (82): right after a reboot it goes to a launcher that may still be starting, and on
+# API 36 Pixel Launcher then hit an input dispatch ANR whose dialog covered the app.
+adb shell wm dismiss-keyguard || log "NOTE: 'wm dismiss-keyguard' failed"
 sleep 2
 launch
 wait_for_node "$OUT/ui-f1-after-reboot.xml" "$TAG_NOTICE" 40 \

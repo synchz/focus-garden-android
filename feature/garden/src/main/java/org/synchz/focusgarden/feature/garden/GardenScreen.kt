@@ -299,6 +299,8 @@ private fun UnreadableNotice(count: Int) {
         ),
         modifier = Modifier
             .fillMaxWidth()
+            // One node: tests read the text from the tagged card and TalkBack reads the notice as one item.
+            .semantics(mergeDescendants = true) {}
             .testTag(GardenTestTags.UNREADABLE_NOTICE),
     ) {
         Text(

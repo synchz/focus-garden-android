@@ -144,8 +144,12 @@ class HistoryScreenTest {
     fun noticesAndUnknownDatesAreShown() {
         show(populated)
 
-        composeRule.onNodeWithTag(HistoryTestTags.UNREADABLE_NOTICE).assertIsDisplayed()
-        composeRule.onNodeWithTag(HistoryTestTags.UNKNOWN_DATE_NOTICE).performScrollTo()
+        composeRule.onNodeWithTag(HistoryTestTags.UNREADABLE_NOTICE)
+            .assertIsDisplayed()
+            .assertTextContains("2 saved sessions could not be read", substring = true)
+        composeRule.onNodeWithTag(HistoryTestTags.UNKNOWN_DATE_NOTICE)
+            .performScrollTo()
+            .assertTextContains("1 older session has no recorded date", substring = true)
         val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
         list.performScrollToNode(hasTestTag(HistoryTestTags.session(1)))
         composeRule.onNodeWithTag(HistoryTestTags.session(1)).assertTextContains("Unknown date", substring = true)

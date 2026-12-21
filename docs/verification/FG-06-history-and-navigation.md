@@ -73,3 +73,21 @@ None.
 PASS for the architecture checks, build, unit tests and lint on the workstation. NOT RUN for instrumented tests, the emulator gate and device checks.
 
 Approved by:
+
+## Follow-up: CI and emulator gate fixes
+
+CI runs 50742727996 (Android CI) and 50742727939 (Emulator gate) failed on this branch.
+
+Root causes:
+
+- `GardenScreenTest.unreadableRecordsShowANoticeWhenPopulated` and `...WhenEmpty` (API 26, 34, 36): the test tag `garden_unreadable_notice` was on a `Card` that does not merge its descendants, so the tagged node had no text and `assertTextContains` failed. Fixed in `GardenScreen.kt` (`UnreadableNotice`) with `semantics(mergeDescendants = true)` on the card, which also makes TalkBack read the notice as one item. The History `Notice` card had the same shape and got the same change; `HistoryScreenTest.noticesAndUnknownDatesAreShown` now asserts both notice texts.
+- Emulator gate stage f on API 36: after the reboot `emulator-gate-flow.sh` sent `KEYCODE_MENU` (82) to a Pixel Launcher that was still starting. It hit an input dispatch ANR (logcat: `ANR in Window{... NexusLauncherActivity}. Reason:Input dispatching timed out ... keyCode=MENU(82)`), and the "Pixel Launcher isn't responding" dialog covered the app, so the uiautomator dump held only the dialog. The failure screenshot shows the app behind it in the expected state (idle, 25:00, Dismiss and Start shown). Fixed in the script: `wm dismiss-keyguard` replaces key 82, and `dump_ui` closes an ANR or crash dialog of another package (logged and saved as `system-dialog-*.xml`), then dumps again; a dialog of this app still fails the stage. No assertion was removed or relaxed.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture self test | `.github/scripts/test-check-architecture.sh` | 0 | all 37 cases met their expectation |
+| Architecture check | `.github/scripts/check-architecture.sh` | 0 | Architecture check passed |
+| Build, unit tests, lint, test APK | `./gradlew :core:domain:test testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` (JDK 17) | 0 | BUILD SUCCESSFUL; 278 unit tests, 0 failures, 0 errors |
+| Flow script syntax | `bash -n .github/scripts/emulator-gate-flow.sh` | 0 | ok |
+
+Not run: the instrumented tests and the emulator gate (no `/dev/kvm` on the workstation; CI runs them), and `shellcheck` (not installed).

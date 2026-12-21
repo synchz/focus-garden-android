@@ -262,7 +262,10 @@ private fun Notice(text: String, tag: String, modifier: Modifier) {
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ),
-        modifier = modifier.testTag(tag),
+        // One node: tests read the text from the tagged card and TalkBack reads the notice as one item.
+        modifier = modifier
+            .semantics(mergeDescendants = true) {}
+            .testTag(tag),
     ) {
         Text(
             text = text,
