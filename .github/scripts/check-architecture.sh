@@ -70,7 +70,7 @@ domain=core/domain/build.gradle.kts
 data=core/data/build.gradle.kts
 app=app/build.gradle.kts
 # Feature modules. Each one is held to the same rules, statically and on its resolved classpath.
-feature_modules=(:feature:focus :feature:garden)
+feature_modules=(:feature:focus :feature:garden :feature:history)
 feature_files=()
 feature_dirs=()
 for module in "${feature_modules[@]}"; do

@@ -26,6 +26,8 @@ data class DailyFocusBucket(
 /**
  * One completed session in the history list.
  *
+ * @property recordedZoneId The zone that [recordedLocalDate] was computed in, so a screen can show
+ * the recorded time in the same zone as the stored date. Null for a record without history fields.
  * @property hasUnknownDate True for a record written before history fields existed. It counts in
  * the lifetime totals but in no day of the chart.
  */
@@ -36,6 +38,7 @@ data class HistoryEntry(
     val startedAtEpochMillis: Long?,
     val recordedAtEpochMillis: Long?,
     val recordedLocalDate: LocalDate?,
+    val recordedZoneId: String? = null,
 ) {
     val hasUnknownDate: Boolean get() = recordedLocalDate == null
 }
@@ -131,5 +134,6 @@ object HistoryRules {
         startedAtEpochMillis = startedAtEpochMillis,
         recordedAtEpochMillis = recordedAtEpochMillis,
         recordedLocalDate = recordedLocalDate,
+        recordedZoneId = recordedZoneId,
     )
 }

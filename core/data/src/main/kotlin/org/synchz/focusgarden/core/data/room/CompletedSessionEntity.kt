@@ -30,11 +30,14 @@ internal data class CompletedSessionEntity(
 ) {
     /**
      * The record, or null when this version cannot read the row (unknown preset code, an
-     * impossible length, or a date that is not ISO). The row stays in the database.
+     * impossible length, no positive focused time, or a date that is not ISO). The row stays in
+     * the database and is counted as unreadable, so the screens can say so instead of dropping it
+     * silently. A completed session always has positive focused time, which is also the rule of
+     * the Garden and History derivations.
      */
     fun toDomainOrNull(): CompletedSession? {
         val presetValue = StoredCodes.presetOrNull(preset) ?: return null
-        if (sessionId <= 0L || plannedMillis <= 0L || focusedMillis < 0L) return null
+        if (sessionId <= 0L || plannedMillis <= 0L || focusedMillis <= 0L) return null
         val date = try {
             recordedLocalDate?.let { LocalDate.parse(it) }
         } catch (e: DateTimeException) {

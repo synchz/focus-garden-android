@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import dagger.hilt.android.AndroidEntryPoint
-import org.synchz.focusgarden.feature.focus.FocusRoute
+import org.synchz.focusgarden.ui.navigation.FocusGardenNavHost
 import org.synchz.focusgarden.ui.theme.FocusGardenTheme
 
 @AndroidEntryPoint
@@ -22,10 +22,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             FocusGardenTheme {
-                // Test tags become resource ids, so uiautomator can find the controls in the
-                // process death smoke script.
+                // Test tags become resource ids, so uiautomator can find the controls (and the
+                // navigation bar items) in the process death smoke and emulator gate scripts.
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                    FocusRoute()
+                    FocusGardenNavHost()
                 }
             }
         }

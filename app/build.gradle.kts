@@ -41,6 +41,7 @@ dependencies {
     // :app is the only module that sees both the contracts and their implementations.
     implementation(project(":feature:focus"))
     implementation(project(":feature:garden"))
+    implementation(project(":feature:history"))
     implementation(project(":core:domain"))
     implementation(project(":core:data"))
 
@@ -55,6 +56,8 @@ dependencies {
 
     testImplementation(libs.junit)
 
+    // Fake clocks for instrumented tests that seed an in-memory Room repository.
+    androidTestImplementation(testFixtures(project(":core:domain")))
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)

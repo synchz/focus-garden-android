@@ -25,6 +25,7 @@ class OfflinePolicyTest {
     fun manifestsOfEveryModuleAreRead() {
         assertTrue(manifests.any { it.path.contains("feature/focus") })
         assertTrue(manifests.any { it.path.contains("feature/garden") })
+        assertTrue(manifests.any { it.path.contains("feature/history") })
     }
 
     @Test

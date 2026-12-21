@@ -237,4 +237,74 @@ class HistoryRulesTest {
         assertEquals(today, entry.recordedLocalDate)
         assertFalse(entry.hasUnknownDate)
     }
+
+    @Test
+    fun entriesCarryTheRecordedZone() {
+        val session = completed(3, today).copy(recordedZoneId = "Asia/Kolkata")
+
+        assertEquals("Asia/Kolkata", HistoryRules.derive(listOf(session), today).sessions.single().recordedZoneId)
+        assertEquals(null, HistoryRules.derive(listOf(completed(4, null)), today).sessions.single().recordedZoneId)
+    }
+
+    @Test
+    fun aSessionSpanningMidnightBelongsToItsRecordedDay() {
+        // Started at 23:50 on the 20th, recorded at 00:15 on the 21st (device zone UTC).
+        val started = ZonedDateTime.of(2026, 12, 20, 23, 50, 0, 0, ZoneId.of("UTC")).toInstant().toEpochMilli()
+        val recorded = ZonedDateTime.of(2026, 12, 21, 0, 15, 0, 0, ZoneId.of("UTC")).toInstant().toEpochMilli()
+        val session = completed(1, today, recordedAt = recorded).copy(startedAtEpochMillis = started)
+
+        val days = HistoryRules.derive(listOf(session), today).days
+
+        assertEquals(25 * minute, days.single { it.date == today }.focusedMillis)
+        assertEquals(0L, days.single { it.date == today.minusDays(1) }.focusedMillis)
+    }
+
+    @Test
+    fun theWindowMovesWhenTodayChangesButRecordsKeepTheirDay() {
+        val sessions = listOf(completed(1, today.minusDays(6)), completed(2, today))
+
+        val before = HistoryRules.derive(sessions, today)
+        // Midnight passed (or the zone moved east across the date line): today is the 22nd.
+        val after = HistoryRules.derive(sessions, today.plusDays(1))
+
+        assertEquals(50 * minute, before.windowFocusedMillis)
+        assertEquals(today.plusDays(1), after.days.last().date)
+        assertEquals(today.minusDays(5), after.days.first().date)
+        // The record of the 15th left the window. It was not moved to another day.
+        assertEquals(25 * minute, after.windowFocusedMillis)
+        assertEquals(25 * minute, after.days.single { it.date == today }.focusedMillis)
+        // Lifetime totals do not depend on the window.
+        assertEquals(before.lifetimeFocusedMillis, after.lifetimeFocusedMillis)
+        assertEquals(2, after.lifetimeCompletedCount)
+    }
+
+    @Test
+    fun aWallClockSetBackwardsNeverChangesTheFocusedTime() {
+        // The wall clock was set back during the session: recorded before it started. The focused
+        // time is the measured one and the record keeps its stored date.
+        val session = completed(1, today, recordedAt = 1_000L).copy(startedAtEpochMillis = 5_000_000L)
+
+        val snapshot = HistoryRules.derive(listOf(session), today)
+
+        assertEquals(25 * minute, snapshot.lifetimeFocusedMillis)
+        assertEquals(25 * minute, snapshot.days.last().focusedMillis)
+        assertEquals(25 * minute, snapshot.sessions.single().focusedMillis)
+    }
+
+    @Test
+    fun activeAndInterruptedSessionsAreNotHistory() {
+        val active = FocusRules.start(id = 7, preset = FocusPreset.MINUTES_50, nowMillis = 0L, startedAtEpochMillis = 0L)
+        val state = FocusRepositoryState(
+            activeSession = active,
+            completedSessions = listOf(completed(1, today)),
+            interruptedSession = InterruptedSession(sessionId = 6, preset = FocusPreset.MINUTES_25),
+        )
+
+        val snapshot = HistoryRules.derive(state, today)
+
+        assertEquals(listOf(1L), snapshot.sessions.map { it.sessionId })
+        assertEquals(1, snapshot.lifetimeCompletedCount)
+        assertEquals(25 * minute, snapshot.lifetimeFocusedMillis)
+        assertEquals(25 * minute, snapshot.windowFocusedMillis)
+    }
 }

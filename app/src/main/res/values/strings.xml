@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Focus Garden</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_garden">Garden</string>
+    <string name="nav_history">History</string>
 </resources>
