@@ -61,7 +61,7 @@ Run on the workstation with `JAVA_HOME` set to JDK 17.0.21 and `sdk.dir` set to 
 | Check | Command | Exit code | Result |
 |---|---|---|---|
 | Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
-| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL` |
+| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL`; 314 JVM tests in the result files, 0 failures, 0 errors |
 | Domain unit tests | `./gradlew --no-daemon :core:domain:test` | 0 | see counts below |
 | Toolkit UI gate | `python3 -I -B <toolkit clone>/scripts/aat.py ui-test --root=<app repo> --input docs/verification/evidence/FG-08/ui-test-request.json --format json` | 1 | T03 passed. T05 failed because every Compose UI test is `not_run` (no emulator). T07 reported passed although its tests are `not_run` and no colors were given; this is a toolkit defect, so T07 is not claimed here. Device level: structural. Result: `docs/verification/evidence/FG-08/ui-test-result.json` |
 
@@ -111,6 +111,26 @@ Local checks on the fix, run on the workstation with JDK 17.0.21:
 | Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL`; 307 JVM tests, 0 failures, 0 errors; `:feature:garden` lint no issues, `:app` lint 0 errors and 18 warnings (unchanged) |
 | Instrumented tests | `./gradlew connectedDebugAndroidTest` | not run | no local emulator, by instruction; CI runs them |
 
+## CI on head 9937a88 and the remaining failure
+
+Android CI run 51438319995 on head 9937a88 (the test-tag and Loading fix of 5ede29a, merged with FG-07), job `emulator-launch` (job 158948880588, API 34): `Starting 86 tests`, `Finished 86 tests`, `There was 1 failure(s)`. 85 of 86 `:app` instrumented tests passed, so the tag and spinner fixes above worked on the emulator.
+
+The one failure:
+
+- `GardenScreenTest > milestonesCountLifetimePlantsNotShownOnes`: `Failed to assert the following: (ContentDescription = 'Reached' (ignoreCase: false))` on node `garden_milestone_row_first_sprout`, whose content description is `[First Sprout, 1 plant, Reached]`. Cause: a test defect, not a production one. Compose's `assertContentDescriptionContains` defaults to `substring = false`, so it needs a value equal to `Reached`, while `MilestoneRow` reads, on purpose, as one sentence (name, threshold, status) so that TalkBack announces the row once.
+
+Fix: the assertion now passes `substring = true`. The match stays case sensitive, so a row that reads "Not reached yet" (lower case "reached") would still fail it. The production semantics of `MilestoneRow` are unchanged. The other FG-08 instrumented assertions were checked for the same pitfall: the other milestone rows and the detail rows use `assertContentDescriptionEquals` with the full sentence, the multi-sentence Error and unreadable-notice texts already pass `substring = true`, and the remaining `assertTextContains` calls without it match a whole text value and passed in run 51438319995. None needed a change.
+
+CI results for the head with this fix: not seen when this record was written.
+
+Local checks on this fix, run on the workstation with JDK 17.0.21:
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL`; 314 JVM tests in the result files, 0 failures, 0 errors |
+| Instrumented tests | `./gradlew connectedDebugAndroidTest` | not run | no local emulator, by instruction; CI runs them |
+
 ## Review findings
 
 - `ui-impl`:
@@ -150,12 +170,12 @@ Local checks on the fix, run on the workstation with JDK 17.0.21:
 
 ## Known limitations
 
-- The Compose UI tests first ran in CI on a5defd7 and 9 failed (see "CI on head a5defd7 and the fix"). Their run on the fixed head has not been seen.
+- The Compose UI tests first ran in CI on a5defd7 and 9 failed (see "CI on head a5defd7 and the fix"). On 9937a88 (run 51438319995) 85 of 86 passed; the one failure was a test assertion defect, fixed after that run (see "CI on head 9937a88 and the remaining failure"). The run on the head with that fix has not been seen.
 - The expected strings assume an English device locale, as the existing Garden tests already do.
 - With motion on, the sheet slides as the system animator scale allows. Only the reduced-motion path (`Dialog`) is known to have no slide.
 - Toolkit drift: CLAUDE.md recorded only revision 527d975 under the plugin name `android-agent-toolkit`, but the session loaded `agent-toolkit-for-android` from a clone at 6126e97. This was logged as a toolkit defect outside the repo. CLAUDE.md now also records the 6126e97 clone used for FG-08.
 
 ## Verdict
 
-PASS for levels 1 to 4 (build, unit tests, lint, architecture). Instrumented tests: FAILED on a5defd7 (9 of 86, run 51433537625); not seen on the fixed head. NOT RUN for a physical device and TalkBack.
+PASS for levels 1 to 4 (build, unit tests, lint, architecture). Instrumented tests: FAILED on a5defd7 (9 of 86, run 51433537625); FAILED on 9937a88 (1 of 86, run 51438319995, a test assertion defect); not seen on the head with the assertion fix. NOT RUN for a physical device and TalkBack.
 Approved by: pending maintainer review.

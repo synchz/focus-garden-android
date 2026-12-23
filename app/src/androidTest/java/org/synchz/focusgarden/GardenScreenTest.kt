@@ -623,8 +623,11 @@ class GardenScreenTest {
         composeRule.onNodeWithTag(GardenTestTags.MILESTONE_LATEST).assertTextEquals("Reached: Full Bed")
         composeRule.onNodeWithTag(GardenTestTags.MILESTONE_NEXT).assertTextEquals("Every milestone reached")
         assertEquals(0, tagCount(GardenTestTags.MILESTONE_PROGRESS))
+        // Each row reads as one sentence ("First Sprout, 1 plant, Reached"), so match "Reached" as a
+        // substring. The match is case sensitive, so a "Not reached yet" row would still fail it.
         GardenMilestone.entries.forEach {
-            composeRule.onNodeWithTag(GardenTestTags.milestone(it)).assertContentDescriptionContains("Reached")
+            composeRule.onNodeWithTag(GardenTestTags.milestone(it))
+                .assertContentDescriptionContains("Reached", substring = true)
         }
     }
 
