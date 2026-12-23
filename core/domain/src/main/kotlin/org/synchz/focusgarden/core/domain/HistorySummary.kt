@@ -141,7 +141,7 @@ interface HistorySummaryLabels {
             "Sessions ($window, $tag): ${sessionWord(sessionCount)}, $duration of focus"
         override fun noSessions() = "No matching sessions."
         override fun sessionLine(date: String, duration: String, tag: String) = "- $date: $duration, $tag"
-        override fun more(count: Int) = "...and $count more"
+        override fun more(count: Int) = "…and $count more"
         override fun unknownDate() = "Unknown date"
         override fun allTags() = "all tags"
         override fun window(window: HistoryDateWindow) = when (window) {

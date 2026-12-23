@@ -122,7 +122,7 @@ class HistorySummaryTest {
         val capped = summary(sessions, max = 4)
         assertEquals(4, capped.sessions.size)
         assertEquals(1, capped.omittedCount)
-        assertTrue(capped.toPlainText().endsWith("...and 1 more"))
+        assertTrue(capped.toPlainText().endsWith("…and 1 more"))
         assertEquals(5, summary(sessions, max = 0).omittedCount)
     }
 

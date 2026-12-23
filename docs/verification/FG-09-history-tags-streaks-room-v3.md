@@ -1,0 +1,77 @@
+# FG-09: Session tags, streaks, History filters, share summary and Room v3
+
+Date: 2026-12-24
+App commit: branch `feat/fg-09-history-tags-streaks-room-v3`, from `beta` at 8a7fd68. The results below are for the commits in this PR.
+Toolkit commit: plugin loaded from the local clone at `6126e97` (CLAUDE.md still records `527d975`, see "Known limitations")
+Claude Code version: not recorded (the CLI was not on PATH in the session shell)
+Claude model: claude-opus-5-5
+
+## Capability invoked
+
+Developed with Claude using android-agent-toolkit.
+
+- Skills (loaded and applied): `agent-toolkit-for-android:room`, `offline-first`, `feature-vertical-slice`, `viewmodel-stateflow`, `coroutines-patterns`, `kotlin-api-design`, `hilt-di`, `modularization`.
+- Agents (invoked, read only): `agent-toolkit-for-android:room-migration-planner`, `android-agent-toolkit:android-architect`, `agent-toolkit-for-android:unit-test-writer`.
+
+Highest evidence level reached: 4 (Android build verified). Gradle builds, JVM unit tests and lint ran on the workstation (JDK 17.0.21, Android SDK 36). The instrumented tests were compiled but not run: no emulator was started, by instruction. No physical device, no TalkBack run.
+
+## Design summary
+
+- `:core:domain`: `FocusTag` (`GENERAL` default, `DEEP_WORK`, `STUDY`, `READING`, `CREATIVE`) on `ActiveSession` and `CompletedSession`; `FocusRules.start(..., tag)` and `complete` copies it; `FocusSessionRepository.startSession(preset, tag = FocusTag.DEFAULT)`. `HistoryRules.streaks` with `FocusStreaks` (current run ends today, or yesterday while today is empty; best = longest run; undated rows and rows dated after today do not count). `HistoryDateWindow` (7, 30 days, all; an undated row is only in All) and `HistoryFilter` (window and optional tag), `HistoryRules.filter`. `HistorySummary` (structured, capped at 50 session lines, ISO dates) with `toPlainText(HistorySummaryLabels)`; `HistorySummaryLabels.English` is the fallback.
+- `:core:data`: schema version 3. `MIGRATION_2_3` adds `tag INTEGER NOT NULL DEFAULT 1` to `active_session` and `completed_session` (`ALTER TABLE`, no row rewritten, slot triggers kept and re-asserted with `IF NOT EXISTS`). `StoredCodes` tag codes 1 to 5; an unknown code reads as General. Both repositories pass the tag. `3.json` exported by the build and committed.
+- `:feature:focus`: a labelled "Tag (optional)" single choice chip row (reusing `PresetChip`, radio button role, state description, at least 48 dp, wraps in a `FlowRow`) under the presets in portrait and in the right column in landscape. The ViewModel passes the chosen tag to `startSession`; an active session shows its own stored tag and the chips are disabled.
+- `:feature:history`: streak card; date window (7D, 30D, All, spoken as words) and tag filter chips over the session list, kept in `SavedStateHandle`; each row shows its tag; a no-match message with "Show all sessions" that is distinct from the empty history; a Share summary button. `HistoryRoute` builds the text with `ResourceSummaryLabels` (string resources) and opens `Intent.createChooser(ACTION_SEND, text/plain)`. No permission, file, `FileProvider` or network. Totals, streaks and the seven day chart are never filtered.
+- No new module, no new dependency, no change to `:app` bindings or the manifest.
+
+## Agent advice and how it was used
+
+- `room-migration-planner`: write `DEFAULT 1` unquoted to match `@ColumnInfo(defaultValue = "1")` (done); map unknown and zero tag codes to General rather than unreadable, because a tag affects no credit (done, documented in `StoredCodes`); test 2 to 3, 1 to 2 to 3, triggers after 2 to 3, a migrated file through the real builder and a fresh v3 database (all added to `MigrationTest`).
+- `android-architect`: no boundary violation. Followed: update the decision record first (done, "Tags, streaks, filters and summary"), keep `MIGRATION_2_3` `internal`, keep the tag column on the active table too, do not touch the spacing helpers (so the `:core:designsystem` trigger did not fire). Partly followed: it advised against English text in `:core:domain`. The story asks for the generator in `:core:domain`, so the domain builds the summary and its text, and its words come from `HistorySummaryLabels`, which the History screen implements with string resources.
+- `unit-test-writer`: the proposed cases were written, including the rule that rows dated after today count for neither streak. One difference: the default filter is All, not 7D, so the list looks the same as before FG-09 until the user picks a filter.
+
+## Files changed
+
+- `:core:domain` main: `FocusTag.kt` (new), `HistorySummary.kt` (new), `ActiveSession.kt`, `CompletedSession.kt`, `FocusRules.kt`, `FocusSessionRepository.kt`, `History.kt`. Tests: `FocusTagTest.kt`, `HistoryStreaksTest.kt`, `HistoryFilterTest.kt`, `HistorySummaryTest.kt` (new); test fixtures `FocusRepositoryContractTest.kt` (four tag cases, run against both repositories).
+- `:core:data` main: `room/StoredCodes.kt`, `room/ActiveSessionEntity.kt`, `room/CompletedSessionEntity.kt`, `room/FocusDatabase.kt`, `room/Migrations.kt`, `RoomFocusRepository.kt`, `InMemoryFocusSessionRepository.kt`; schema `schemas/.../3.json` (new). Tests: `room/StoredTagCodesTest.kt` (new); instrumented `MigrationTest.kt`, `FocusDaoTest.kt`.
+- `:feature:focus`: `FocusUiState.kt`, `FocusViewModel.kt`, `FocusScreen.kt`, `FocusTestTags.kt`, `res/values/strings.xml`; test `FocusViewModelTest.kt`.
+- `:feature:history`: `HistoryUiState.kt`, `HistoryViewModel.kt`, `HistoryScreen.kt`, `HistoryTestTags.kt`, `ShareSummary.kt` (new), `res/values/strings.xml`; test `HistoryViewModelTest.kt`.
+- `:feature:garden`: test fake signature only (`GardenViewModelTest.kt`).
+- `:app` instrumented tests: `FocusScreenTestHost.kt`, `FocusScreenLayoutTest.kt`, `FocusScreenAccessibilityTest.kt`, `HistoryScreenTest.kt`, `SeededNavigationTest.kt`.
+- Docs: `CLAUDE.md`, `docs/architecture/001-architecture-decision.md`, `docs/verification/README.md`, this record.
+
+## Verification
+
+Run on the workstation with `JAVA_HOME` set to JDK 17.0.21 and `sdk.dir` (git-ignored `local.properties`) set to an Android SDK with platform 36.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | "Architecture check passed." |
+| Architecture check self test | `./.github/scripts/test-check-architecture.sh` | 0 | "PASS: all 37 cases met their expectation." |
+| Unit tests, lint, instrumented test compilation | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :core:data:compileDebugAndroidTestKotlin` | 0 | BUILD SUCCESSFUL. JVM tests: `:app` 11, `:core:data` 83, `:feature:focus` 79, `:feature:garden` 17, `:feature:history` 43, all passed, 0 skipped |
+| Domain unit tests | `./gradlew --no-daemon :core:domain:test --rerun-tasks` | 0 | 116 tests, 0 failures (not part of `testDebugUnitTest`, a pure JVM module) |
+| Lint | part of the Gradle command above | 0 | `:core:data`, `:feature:focus`, `:feature:garden`, `:feature:history`: no issues. `:app`: 0 errors, 18 warnings, all version notices (`AndroidGradlePluginVersion`, `GradleDependency`, `NewerVersionAvailable`, `ObsoleteSdkInt`), the same kinds as the 17 recorded in FG-06; none from FG-09 code |
+| Room schema export | the build above, then `git status --porcelain core/data/schemas` | 0 | Only the new `3.json`, committed; `1.json` and `2.json` unchanged. `3.json` has `tag INTEGER NOT NULL DEFAULT 1` in both session tables |
+| Offline policy | `OfflinePolicyTest` in `:app` unit tests | 0 | Passed: still no network permission, backup exclusions unchanged |
+| Instrumented tests (`MigrationTest` 2 to 3 and 1 to 3, `FocusDaoTest`, `HistoryScreenTest`, `FocusScreenLayoutTest`, `FocusScreenAccessibilityTest`, `SeededNavigationTest`) | `./gradlew connectedDebugAndroidTest` | not run | No emulator was started on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs them |
+| Emulator gate (API 26, 34, 36) | `emulator-gate.yml` | not run | Runs on PRs into `develop` and `main`, and on PRs into `beta` that change the gate files; this PR does not change them |
+
+## Review findings
+
+No separate review agent was run. The three agents above reviewed the plan before the code; their findings are listed under "Agent advice".
+
+## Manual interventions
+
+None on a device. During development: a HistoryScreen test that called `setContent` twice was replaced by two separate tests, and the read-only test was changed to check clickables at each scroll position of the lazy list.
+
+## Known limitations
+
+- The instrumented tests, including the 2 to 3 migration tests, have not run yet; they run in CI. Until then the migration is verified only by compilation, by Room's schema export and by reading.
+- Not visually reviewed: the chip rows at 200% font scale and in landscape are covered by Compose tests (reachable, at least 48 dp), not by screenshots.
+- The share sheet itself (system UI) is not tested; the tests check the Share button reports a tap and the ViewModel builds the right summary. No physical device and no TalkBack run.
+- An active row with an unknown tag code is rewritten with code 1 (General) on its next change; completed rows are never rewritten.
+- The workstation's toolkit clone is at `6126e97`, not the `527d975` recorded in CLAUDE.md. Toolkit defects found are logged outside this repository.
+
+## Verdict
+
+PASS at level 4 for the build, unit tests, lint and architecture check. NOT RUN for instrumented tests, the emulator gate and device checks.
+Approved by: (maintainer)
