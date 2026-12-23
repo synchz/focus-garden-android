@@ -574,7 +574,11 @@ private fun NoMatch(onClearFilters: () -> Unit, modifier: Modifier) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
-        modifier = modifier.testTag(HistoryTestTags.NO_MATCH),
+        // Merged so the message is one node (read as one unit, and the text of NO_MATCH). The
+        // clear button is clickable, so it stays its own node.
+        modifier = modifier
+            .semantics(mergeDescendants = true) {}
+            .testTag(HistoryTestTags.NO_MATCH),
     ) {
         Text(
             text = stringResource(R.string.history_no_match),

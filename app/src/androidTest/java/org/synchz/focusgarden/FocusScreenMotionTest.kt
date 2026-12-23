@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -81,7 +82,9 @@ class FocusScreenMotionTest {
         val events = ScreenEvents()
         composeRule.setContent { FocusScreenTestHost(state = TestStates.completed(7L), events = events) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(FocusTestTags.CELEBRATION).assertIsDisplayed()
+        // The tag row sits above the ring, so in the portrait host the sprout is below the fold
+        // of the scrolling column. Scrolling changes no state; the sprout must still be finished.
+        composeRule.onNodeWithTag(FocusTestTags.CELEBRATION).performScrollTo().assertIsDisplayed()
         assertEquals(0, events.celebrationStarts)
         assertEquals(1f, celebrationGrowth(), 0f)
     }

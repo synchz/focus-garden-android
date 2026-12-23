@@ -63,6 +63,15 @@ No separate review agent was run. The three agents above reviewed the plan befor
 
 None on a device. During development: a HistoryScreen test that called `setContent` twice was replaced by two separate tests, and the read-only test was changed to check clickables at each scroll position of the lazy list.
 
+## CI fix after the beta merge (run 51456362463)
+
+CI run 51456362463 (job emulator-launch 159010295437, API 34, head 708c5b5) ran 96 `:app` instrumented tests; 2 failed. Fixed as follows:
+
+- `FocusScreenMotionTest.aCompletionThatIsAlreadyThereOnFirstCompositionDoesNotPlay` ("focus_celebration is not displayed"): the FG-09 tag row sits above the ring, so in the 360 x 640 dp portrait host the sprout is below the fold of the scrolling column. The test now calls `performScrollTo()` before `assertIsDisplayed()`; it still asserts no start and growth 1.
+- `HistoryScreenTest.aFilterWithoutMatchesSaysSoAndOffersToClearIt` (text not found): the `NO_MATCH` column was not a merged semantics node, so its own node had no text. `NoMatch` now uses `semantics(mergeDescendants = true)`, so the message is one node (one unit for screen readers too); the clickable Clear filters button stays its own node.
+
+Local: `.github/scripts/check-architecture.sh` exit 0; `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` exit 0 (BUILD SUCCESSFUL). The two tests have not yet been seen passing on an emulator; CI runs them.
+
 ## Known limitations
 
 - The instrumented tests, including the 2 to 3 migration tests, have not run yet; they run in CI. Until then the migration is verified only by compilation, by Room's schema export and by reading.
