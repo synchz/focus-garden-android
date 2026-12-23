@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "screen": "GardenScreen",
+  "toolkit": "compose",
+  "migrateToCompose": false,
+  "requiredLayers": ["T03", "T05", "T07"],
+  "requirePhysicalDevice": false,
+  "tests": [
+    {"layer": "T03", "name": "GardenViewModelTest (27 tests)", "framework": "robolectric", "result": "passed"},
+    {"layer": "T05", "name": "GardenScreenTest.tappingAPlantOpensItsDetailAndCloseDismissesIt", "framework": "compose-ui-test", "result": "not_run"},
+    {"layer": "T05", "name": "GardenScreenTest.backDismissesTheDetailAndStaysOnTheGarden", "framework": "compose-ui-test", "result": "not_run"},
+    {"layer": "T05", "name": "GardenScreenTest.sheetWithMotionOpensFromStateAndClosesWithItsCloseButton", "framework": "compose-ui-test", "result": "not_run"},
+    {"layer": "T07", "name": "GardenScreenTest.plantTileIsAButtonWithAClickLabelAndOneSpokenSentence", "framework": "compose-ui-test", "result": "not_run"},
+    {"layer": "T07", "name": "GardenScreenTest.detailContentAt200PercentFontInLandscapeKeepsCloseReachable", "framework": "compose-ui-test", "result": "not_run"}
+  ],
+  "controls": [
+    {"id": "garden_plant_3", "role": "button", "onClick": "onPlantClick(sessionId)", "primary": false, "enabled": true, "clickable": true, "navigatesTo": "PlantDetail", "contentDescription": "Mature tree, 50 minutes of focus, completed Dec 21, 2026", "widthDp": 96, "heightDp": 48},
+    {"id": "garden_detail_close", "role": "button", "onClick": "onDetailDismiss", "primary": true, "enabled": true, "clickable": true, "label": "Close", "contentDescription": "Close plant details", "widthDp": 48, "heightDp": 48},
+    {"id": "garden_retry", "role": "button", "onClick": "onRetry", "primary": true, "enabled": true, "clickable": true, "enabledWhen": "Failed.canRetry", "label": "Retry", "contentDescription": "Retry loading your garden", "widthDp": 48, "heightDp": 48},
+    {"id": "garden_start_focusing", "role": "button", "onClick": "onStartFocusing", "primary": true, "enabled": true, "clickable": true, "navigatesTo": "Focus", "label": "Start focusing", "widthDp": 48, "heightDp": 48}
+  ],
+  "interactions": [
+    {"control": "garden_plant_3", "action": "click", "expectState": "detail open for the plant", "observedState": "not_run"},
+    {"control": "garden_detail_close", "action": "click", "expectState": "detail closed, onDetailDismiss once", "observedState": "not_run"},
+    {"control": "garden_retry", "action": "click", "expectState": "onRetry once", "observedState": "not_run"},
+    {"control": "garden_start_focusing", "action": "click", "expectState": "onStartFocusing once", "observedState": "not_run"}
+  ],
+  "navigation": {"destinations": ["Focus", "PlantDetail"]}
+}
