@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.feature.focus.FocusTestTags
 import org.synchz.focusgarden.feature.focus.FocusUiState
 
@@ -49,11 +51,16 @@ class FocusScreenLayoutTest {
 
     private fun allPresetsAreUsable() = FocusPreset.entries.forEach { assertUsable(FocusTestTags.preset(it)) }
 
+    private fun allTagsAreUsable() = FocusTag.entries.forEach { assertUsable(FocusTestTags.tag(it)) }
+
     private fun idleControlsAreUsableAt(size: HostSize) {
         val events = ScreenEvents()
         show(TestStates.idle, events, size)
         allPresetsAreUsable()
+        allTagsAreUsable()
         assertUsable(FocusTestTags.START)
+        composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.READING)).performScrollTo().performClick()
+        assertEquals(listOf(FocusTag.READING), events.tags)
         composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
         assertEquals(1, events.starts)
         composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_50)).performScrollTo().performClick()
@@ -132,6 +139,15 @@ class FocusScreenLayoutTest {
     fun presetsAreDisabledWhileASessionRuns() {
         show(TestStates.running(), size = HostSize.Portrait, fontScale = 1f)
         composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun tagsAreDisabledWhileASessionIsActiveAndShowItsTag() {
+        show(TestStates.paused().copy(selectedTag = FocusTag.STUDY), size = HostSize.Portrait, fontScale = 1f)
+        FocusTag.entries.forEach {
+            composeRule.onNodeWithTag(FocusTestTags.tag(it)).performScrollTo().assertIsNotEnabled()
+        }
+        composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.STUDY)).assertIsSelected()
     }
 
     @Test

@@ -1,6 +1,7 @@
 package org.synchz.focusgarden.feature.focus
 
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 
 /**
  * The phase the Focus screen is in. [LOADING] lasts until the repository has read its stored data,
@@ -16,6 +17,12 @@ enum class FocusOperation { START, PAUSE, RESUME, CANCEL, COMPLETE, DISMISS_NOTI
 data class FocusUiState(
     val presets: List<FocusPreset> = FocusPreset.entries,
     val selectedPreset: FocusPreset = FocusPreset.MINUTES_25,
+    val tags: List<FocusTag> = FocusTag.entries,
+    /**
+     * The tag the next session starts with, or the tag of the active session while one is running
+     * or paused. [FocusTag.GENERAL] unless the user picks another.
+     */
+    val selectedTag: FocusTag = FocusTag.DEFAULT,
     val status: FocusStatus = FocusStatus.IDLE,
     val remainingMillis: Long = FocusPreset.MINUTES_25.duration.inWholeMilliseconds,
     val totalMillis: Long = FocusPreset.MINUTES_25.duration.inWholeMilliseconds,

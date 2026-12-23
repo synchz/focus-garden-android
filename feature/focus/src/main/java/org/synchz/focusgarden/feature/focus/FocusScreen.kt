@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 
 private const val MILLIS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
@@ -66,6 +68,7 @@ fun FocusRoute(
     FocusScreen(
         state = state,
         onPresetSelected = viewModel::onPresetSelected,
+        onTagSelected = viewModel::onTagSelected,
         onStartClicked = viewModel::onStartClicked,
         onPauseClicked = viewModel::onPauseClicked,
         onResumeClicked = viewModel::onResumeClicked,
@@ -85,8 +88,11 @@ fun FocusRoute(
  *
  * Pause, resume and cancel report the id of the session this state shows, so a tap that arrives
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
- * sits on the left and the presets and controls on the right. Both arrangements scroll, and the
- * presets and controls wrap, so every control stays reachable at large font scales.
+ * sits on the left and the presets, tags and controls on the right. Both arrangements scroll, and
+ * the presets, tags and controls wrap, so every control stays reachable at large font scales.
+ *
+ * The tag chips choose an optional label for the next session (General unless another is picked).
+ * While a session is active they show its tag and are disabled, like the presets.
  *
  * The only state kept here belongs to animations: the ring position and the id of the last
  * celebrated completion. With [reduceMotion] nothing animates.
@@ -98,6 +104,7 @@ fun FocusRoute(
 fun FocusScreen(
     state: FocusUiState,
     onPresetSelected: (FocusPreset) -> Unit,
+    onTagSelected: (FocusTag) -> Unit,
     onStartClicked: () -> Unit,
     onPauseClicked: (Long) -> Unit,
     onResumeClicked: (Long) -> Unit,
@@ -213,6 +220,7 @@ fun FocusScreen(
                     ) {
                         Header()
                         PresetRow(state, onPresetSelected)
+                        TagRow(state, onTagSelected)
                         details()
                     }
                 }
@@ -226,6 +234,7 @@ fun FocusScreen(
                 ) {
                     Header()
                     PresetRow(state, onPresetSelected)
+                    TagRow(state, onTagSelected)
                     ring()
                     details()
                 }
@@ -335,6 +344,48 @@ private fun PresetRow(state: FocusUiState, onPresetSelected: (FocusPreset) -> Un
             )
         }
     }
+}
+
+/**
+ * The optional tag for the next session: a labelled single choice group of compact chips that
+ * wraps like the presets, so it fits at 200% font scale and in the landscape column.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagRow(state: FocusUiState, onTagSelected: (FocusTag) -> Unit) {
+    val groupLabel = stringResource(R.string.focus_tag_label)
+    Text(
+        text = groupLabel,
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+    )
+    FlowRow(
+        modifier = Modifier
+            .selectableGroup()
+            .semantics { contentDescription = groupLabel }
+            .testTag(FocusTestTags.TAGS),
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.sm, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
+    ) {
+        state.tags.forEach { tag ->
+            PresetChip(
+                label = stringResource(tag.labelRes()),
+                selected = tag == state.selectedTag,
+                enabled = state.canStart,
+                onClick = { onTagSelected(tag) },
+                modifier = Modifier.testTag(FocusTestTags.tag(tag)),
+            )
+        }
+    }
+}
+
+/** The label of [this] tag. Repeated in `:feature:history`, which cannot see this module. */
+internal fun FocusTag.labelRes(): Int = when (this) {
+    FocusTag.GENERAL -> R.string.focus_tag_general
+    FocusTag.DEEP_WORK -> R.string.focus_tag_deep_work
+    FocusTag.STUDY -> R.string.focus_tag_study
+    FocusTag.READING -> R.string.focus_tag_reading
+    FocusTag.CREATIVE -> R.string.focus_tag_creative
 }
 
 @Composable
@@ -579,6 +630,7 @@ private fun PreviewScreen(state: FocusUiState) {
     FocusScreen(
         state = state,
         onPresetSelected = {},
+        onTagSelected = {},
         onStartClicked = {},
         onPauseClicked = {},
         onResumeClicked = {},

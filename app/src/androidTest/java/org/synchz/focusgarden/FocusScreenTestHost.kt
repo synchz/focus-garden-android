@@ -34,6 +34,7 @@ class ScreenEvents {
     var dones = 0
     var celebrationStarts = 0
     val presets = mutableListOf<org.synchz.focusgarden.core.domain.FocusPreset>()
+    val tags = mutableListOf<org.synchz.focusgarden.core.domain.FocusTag>()
 }
 
 /** Draws [FocusScreen] with the real theme, a chosen font scale and a fixed size. */
@@ -53,6 +54,7 @@ fun FocusScreenTestHost(
                 FocusScreen(
                     state = state,
                     onPresetSelected = { events.presets += it },
+                    onTagSelected = { events.tags += it },
                     onStartClicked = { events.starts++ },
                     onPauseClicked = { events.pauses++ },
                     onResumeClicked = { events.resumes++ },

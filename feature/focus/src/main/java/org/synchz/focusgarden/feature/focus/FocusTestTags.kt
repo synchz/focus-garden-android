@@ -1,6 +1,7 @@
 package org.synchz.focusgarden.feature.focus
 
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 
 /** Test tags for the Focus screen, so UI tests can find each element. */
 object FocusTestTags {
@@ -51,8 +52,15 @@ object FocusTestTags {
     /** The row that holds the main controls. */
     const val CONTROLS = "focus_controls"
 
+    /** The group of tag chips. */
+    const val TAGS = "focus_tags"
+
     private const val PRESET_PREFIX = "focus_preset_"
+    private const val TAG_PREFIX = "focus_tag_"
 
     /** Tag of the chip for [preset]. */
     fun preset(preset: FocusPreset): String = PRESET_PREFIX + preset.name
+
+    /** Tag of the chip for [tag], for example focus_tag_DEEP_WORK. */
+    fun tag(tag: FocusTag): String = TAG_PREFIX + tag.name
 }

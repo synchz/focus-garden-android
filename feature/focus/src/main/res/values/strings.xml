@@ -20,6 +20,12 @@
         <item quantity="one">%d second</item>
         <item quantity="other">%d seconds</item>
     </plurals>
+    <string name="focus_tag_label">Tag (optional)</string>
+    <string name="focus_tag_general">General</string>
+    <string name="focus_tag_deep_work">Deep work</string>
+    <string name="focus_tag_study">Study</string>
+    <string name="focus_tag_reading">Reading</string>
+    <string name="focus_tag_creative">Creative</string>
     <string name="focus_preset_state_selected">Selected</string>
     <string name="focus_preset_state_not_selected">Not selected</string>
     <string name="focus_status_paused">Paused</string>
