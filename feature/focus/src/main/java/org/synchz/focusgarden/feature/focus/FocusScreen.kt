@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -390,8 +391,13 @@ private fun Header(onPreferencesClicked: (() -> Unit)?) {
         if (onPreferencesClicked != null) {
             IconButton(
                 onClick = onPreferencesClicked,
+                // Material 3 1.4 draws IconButton in a 40 dp container and adds the 48 dp
+                // interactive margin outside its clickable node, so the clickable (and the
+                // tagged semantics node) measured 40 dp. Fixing the size at the 48 dp touch
+                // target makes the clickable itself 48 dp; the icon stays 24 dp and centred.
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .size(FocusSpacing.minTouchTarget)
                     .testTag(FocusTestTags.PREFERENCES_BUTTON),
             ) {
                 Icon(

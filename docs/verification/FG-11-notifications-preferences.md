@@ -137,3 +137,18 @@ None. Toolkit defects and friction are logged outside the app repo (`<toolkit-de
 - NOT RUN: instrumented tests, the emulator gate, and device checks (notification shown, permission prompt, haptic, TalkBack).
 
 Approved by:
+
+## Fix: preferences button touch target (CI run 51457465870)
+
+CI run 51457465870, job `emulator-launch` 159014030609 (API 34, head `231fd76`): `FocusPreferencesTest.theTopBarButtonOpensThePreferences` failed with `Actual height is 40.0.dp, expected at least 48.0.dp`.
+
+Root cause: with the Compose BOM `2025.11.01` (Material 3 1.4), `IconButton` has a 40 dp container. It adds the 48 dp interactive margin with `minimumInteractiveComponentSize()` outside its clickable node, so the clickable, merged semantics node that carries the test tag measured 40 dp. The earlier claim in this record that the button was 48 dp was never measured on a device.
+
+Fix: `Header` in `FocusScreen.kt` gives the `IconButton` `Modifier.size(FocusSpacing.minTouchTarget)` (48 dp). The fixed incoming constraint makes the inner 40 dp container, and the clickable with it, 48 dp. The icon stays 24 dp and centred, and the button has no visible container, so only the ripple bounds grow. The test is unchanged.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| Unit tests, lint, androidTest compile, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | `BUILD SUCCESSFUL in 1m 33s` |
+
+Not run: `connectedDebugAndroidTest`, including `FocusPreferencesTest`, because local emulators are not allowed. The fixed test runs again in CI on the push.
