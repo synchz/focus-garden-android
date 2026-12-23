@@ -31,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -227,7 +228,7 @@ class DemoScreenshotTest {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
                 FocusViewModel::class.java -> FocusViewModel(repository, clock)
-                GardenViewModel::class.java -> GardenViewModel(repository)
+                GardenViewModel::class.java -> GardenViewModel(repository, SavedStateHandle())
                 HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones)
                 else -> error("unexpected $modelClass")
             } as T
