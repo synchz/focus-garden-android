@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 App commit: branch `feat/fg-07-release-r8-security`, based on `beta` at 8a7fd68. The results below are for the working tree committed on that branch.
-Toolkit commit: 6126e977a1af71caa24653e8ae47a6ba87b6224d. This is the clone loaded in this session. CLAUDE.md still records 527d975 and was not changed for this; see the known limitations.
+Toolkit commit: 6126e977a1af71caa24653e8ae47a6ba87b6224d (plugin.json version 0.2.0-rc.1). This is the clone loaded in this session. CLAUDE.md now notes this next to its 527d975 install entry; see the known limitations.
 Claude Code version: not recorded (the `claude` binary is not on the tool shell's PATH)
 Claude model: claude-opus-5-5
 
@@ -164,9 +164,17 @@ Release artifact: `app/build/outputs/apk/release/app-release-unsigned.apk`, 1,20
 
 The earlier static checks of the release APK are described under "Design summary": `dexdump` of the Hilt keys, `aapt2 dump xmltree`, `aapt2 dump permissions` and `aapt2 dump badging`.
 
+**Run in CI:**
+
+| Check | Where | Result |
+|---|---|---|
+| Release launch smoke on the minified APK | Android CI run [51433501689](https://github.com/synchz/focus-garden-android/actions/runs/51433501689), head `4351fe2`, job `emulator-launch` (job ID 158932261363, API 34 `google_apis` x86_64 emulator), step `bash .github/scripts/release-launch-smoke.sh release-smoke/app-release-smoke-signed.apk launch-evidence/release`. Read from the job log with `gh api --allow-escape-sequences repos/synchz/focus-garden-android/actions/jobs/158932261363/logs` | job `success`. Log lines: `LaunchState: COLD`, `OK: no FATAL EXCEPTION for org.synchz.focusgarden in logcat`, `OK: installed build is not debuggable`, `OK: garden_empty shown (garden)`, `OK: running, no crash after opening Garden`, `OK: history_empty shown (history)`, `OK: running, no crash after opening History`, `OK: focus_pause shown (running)`, `OK: running, no crash after starting a session`, `OK: release launch smoke passed` |
+
+This is one launch on one emulator image (API 34), with empty Garden and History. It shows the keep rules are enough for that path; it does not cover API 26 or 36, a populated Garden or History, or process restore of the minified build.
+
 **Not run:**
 
-- `release-launch-smoke.sh` and every other emulator step: emulators are not run on this workstation (story rule). CI's `emulator-launch` job runs them, so the minified build has not been launched yet. Until that CI run passes, the claim that the keep rules are sufficient rests on the build output and a code search, not on running the app.
+- `release-launch-smoke.sh` and every other emulator step, locally: emulators are not run on this workstation (story rule). CI's `emulator-launch` job runs them; the release launch smoke passed there (see "Run in CI").
 - `connectedDebugAndroidTest` and the emulator gate: same reason, CI only.
 - `bundleRelease` and an App Bundle size check: not in FG-07 scope.
 - A signed release: no signing key exists on purpose.
@@ -203,7 +211,7 @@ Accepted risks, recorded here:
 
 ### `android-release-engineer`: two blockers, both addressed
 
-- **B1, the minified build is never launched.** Addressed by `release-launch-smoke.sh` in `emulator-launch`, with the throwaway signing key. It is not run locally; see "Not run".
+- **B1, the minified build is never launched.** Addressed by `release-launch-smoke.sh` in `emulator-launch`, with the throwaway signing key. It is not run locally; it passed in CI run 51433501689 (see "Run in CI").
 - **B2, no verification record.** Addressed by this file.
 - **W1, add `lintRelease`.** Added.
 - **W2, CLAUDE.md is out of date.** Updated.
@@ -227,12 +235,12 @@ Follow-ups for a later release story:
 
 ## Known limitations
 
-- The minified build has not been launched anywhere until CI runs `emulator-launch`.
+- The minified build has been launched only by the CI release launch smoke on API 34 (run 51433501689). It has not been launched on API 26 or 36, on a physical device, or with stored sessions.
 - The release APK is unsigned and is not an App Bundle. It is a CI check, not a shippable release.
 - `check-release-apk.sh` depends on the text format of `aapt2 dump xmltree`. A format change makes it fail (its positive controls), not pass.
-- CLAUDE.md records toolkit revision 527d975 and plugin name `android-agent-toolkit`. This session used the clone at 6126e97, under both `agent-toolkit-for-android` and `android-agent-toolkit`. That entry was not updated here: moving the recorded revision is a deliberate maintainer step.
+- CLAUDE.md records toolkit revision 527d975 and plugin name `android-agent-toolkit`. This session used the clone at 6126e97, under both `agent-toolkit-for-android` and `android-agent-toolkit`. CLAUDE.md now has one line saying so next to the 527d975 entry; the pinned revision itself was not moved, which stays a deliberate maintainer step.
 
 ## Verdict
 
-PASS for level 4: build, unit tests, lint, the R8 release build and the static APK checks. The release launch on the emulator is NOT RUN until CI runs it.
+PASS for level 4: build, unit tests, lint, the R8 release build and the static APK checks. The release launch smoke on the API 34 emulator PASSED in CI (Android CI run 51433501689, job `emulator-launch`).
 Approved by: pending maintainer review

@@ -95,6 +95,8 @@ Every PR that changes code, build files, CI or schemas adds a record `docs/verif
 
 Installed from android-agent-toolkit, revision `527d975` (full commit `527d975bc0565fdd946471d99635b95b1227117a`, version 0.1.0-alpha.1), on 2026-12-06.
 
+FG-07 was worked with a newer clone, at `6126e97` (full commit `6126e977a1af71caa24653e8ae47a6ba87b6224d`, plugin.json version 0.2.0-rc.1, plugin name `agent-toolkit-for-android`). The pin above was not moved; moving it is a maintainer step.
+
 Installed how: plugin (local marketplace).
 
 | Asset | Plugin name | Use |
