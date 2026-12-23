@@ -16,6 +16,9 @@
 # and the remaining time (resource id focus_remaining, text mm:ss) is not higher than before the
 # kill and dropped by no more than the measured wall time between the two reads plus 5 seconds.
 #
+# An ANR or crash dialog of another package (for example the launcher) is closed and the dump taken
+# again; one of this app fails the check.
+#
 # Controls are found with `uiautomator dump`. The app sets testTagsAsResourceId on the Compose root
 # and on the cancel dialog (its own window), so each test tag shows up as a resource-id. Taps use the
 # centre of the node bounds.
@@ -23,6 +26,7 @@
 set -euo pipefail
 
 PACKAGE="org.synchz.focusgarden"
+APP_LABEL="Focus Garden"
 ACTIVITY="${PACKAGE}/.MainActivity"
 OUT="${1:-process-death-evidence}"
 SCENARIO="${SCENARIO:-strict}"
@@ -56,8 +60,8 @@ fail() {
   exit 1
 }
 
-# Writes a UI dump to $1. Retries because uiautomator can fail while the UI is changing.
-dump_ui() {
+# Writes a raw UI dump to $1. Retries because uiautomator can fail while the UI is changing.
+dump_raw() {
   local target="$1" attempt
   for attempt in 1 2 3 4 5; do
     if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 \
@@ -67,6 +71,34 @@ dump_ui() {
     sleep 1
   done
   fail "uiautomator dump failed after 5 attempts"
+}
+
+# Writes a UI dump to $1. uiautomator dumps only the focused window, so when another package's ANR
+# or crash dialog (android:id/aerr_close) covers the app the dump holds only that dialog. In run
+# 51457344899 (API 34) "Pixel Launcher isn't responding" covered the idle Focus screen right after
+# launch. Such a dialog is saved, logged, closed with "Close app" and the dump is taken again (same
+# handling as emulator-gate-flow.sh). A dialog of this app is an app fault and fails the check.
+dump_ui() {
+  local target="$1" attempt focus pkg title
+  dump_raw "$target"
+  for attempt in 1 2 3; do
+    grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null || return 0
+    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | tr -d '\r' || true)"
+    pkg="$(echo "$focus" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1)"
+    title="$(node_text "$target" android:id/alertTitle)"
+    cp "$target" "$OUT/system-dialog-$(date +%s)-$attempt.xml" 2>/dev/null || true
+    adb exec-out screencap -p > "$OUT/system-dialog-$(date +%s)-$attempt.png" 2>/dev/null || true
+    if [ "$pkg" = "$PACKAGE" ] || [[ "$title" == "$APP_LABEL"* ]]; then
+      fail "$PACKAGE shows its own ANR or crash dialog ('$title', ${focus})"
+    fi
+    log "NOTE: closing a system dialog of another package (${pkg:-unknown}): '$title' ${focus}"
+    tap_node "$target" android:id/aerr_close
+    sleep 2
+    dump_raw "$target"
+  done
+  grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null \
+    && fail "a system dialog (${pkg:-unknown package}) still covers the screen after 3 attempts to close it"
+  return 0
 }
 
 # Prints "x y" for the centre of the node whose resource-id is $2 in dump $1, or nothing.

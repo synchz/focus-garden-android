@@ -125,6 +125,15 @@ Run on the workstation with `JAVA_HOME` set to JDK 17.0.21 and an Android SDK wi
   - The bar animation is never tested with motion on. Still open.
   - Every device, visual and manual check listed above is still required.
 
+## CI follow-up: process death smoke on `fcc2272`
+
+Run 51457344899, job `emulator-launch` 159013624064 (API 34), head `fcc2272`: `build`, unit tests and visual evidence passed; `.github/scripts/process-death-smoke.sh` (strict scenario) failed at step 1 with "FAIL: start button (focus_start) not found; are test tags exposed as resource ids?".
+
+- Evidence (artifact `focus-garden-emulator-launch`): `ui-1-idle.xml` holds only a system dialog, "Pixel Launcher isn't responding" with `android:id/aerr_close` and `android:id/aerr_wait`. The failure screenshot shows the idle Focus screen (presets, 25:00, Start area) under that dialog. Logcat records the launcher's ANR (`dropbox:data_app_anr`) at 22:56:52, a few seconds after the app's cold start.
+- Root cause: `uiautomator dump` captures only the focused window. The launcher's ANR dialog took focus, so the dump had none of the app's nodes. The app was not at fault: `MainActivity` still sets `testTagsAsResourceId` on the root that contains the Focus screen, and FG-12 did not change the Start button's tag, semantics or layout (no `clearAndSetSemantics` on the controls, no new first-launch screen).
+- Fix: `process-death-smoke.sh` `dump_ui` now handles an ANR or crash dialog the way `emulator-gate-flow.sh` already does. A dialog of another package is saved (XML and screenshot), logged, closed with "Close app" and the dump is taken again, up to 3 times. A dialog of this app (package in `mCurrentFocus`, or a title starting with "Focus Garden") fails the check. Every restore assertion (running text, no Start control, cancel and pause shown, no resume, remaining time within wall time plus 5 s, strict kill without force-stop) is unchanged.
+- Local checks: `bash -n .github/scripts/*.sh` exit 0. The new `dump_ui` was exercised offline with a stub `adb` that serves the real `ui-1-idle.xml` from the failed run: with the launcher as the dialog's package it closed the dialog and then found `focus_start`; with this app's package, or with a "Focus Garden isn't responding" title, it failed. The smoke itself needs an emulator and was not run locally; CI runs it on the next push.
+
 ## Manual interventions
 
 None. The toolkit clone was not edited. Toolkit friction is logged outside the app repository.
