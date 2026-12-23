@@ -13,16 +13,20 @@
     <string name="history_lifetime_focus_label">Total focus</string>
 
     <string name="history_chart_heading">Last 7 days</string>
+    <!-- %1$s a duration ("1 h 30 min" when shown, "1 hour 30 minutes" when spoken), %2$s history_session_count. -->
     <string name="history_chart_summary">%1$s of focus in the last 7 days, %2$s.</string>
     <!-- Spoken description of one bar: day, then focus time, then sessions. -->
     <string name="history_bar_description">%1$s: %2$s, %3$s</string>
+    <!-- The same as history_bar_description, for the bar of the current day. -->
     <string name="history_bar_description_today">Today, %1$s: %2$s, %3$s</string>
 
     <string name="history_sessions_heading">Completed sessions</string>
     <string name="history_unknown_date">Unknown date</string>
+    <!-- %1$s localized date, %2$s localized time, for example "Dec 21, 2026 at 9:30 AM". -->
     <string name="history_session_date_time">%1$s at %2$s</string>
     <string name="history_session_duration">%1$s of focus</string>
 
+    <!-- Short durations shown on screen. TalkBack reads history_spoken_hours and history_spoken_minutes instead. -->
     <string name="history_duration_minutes">%1$d min</string>
     <string name="history_duration_hours_minutes">%1$d h %2$d min</string>
     <plurals name="history_spoken_minutes">

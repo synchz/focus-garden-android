@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -23,6 +27,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -155,6 +162,36 @@ class HistoryScreenTest {
         composeRule.onNodeWithTag(HistoryTestTags.session(1)).assertTextContains("Unknown date", substring = true)
         list.performScrollToNode(hasTestTag(HistoryTestTags.session(3)))
         composeRule.onNodeWithTag(HistoryTestTags.session(3)).assertTextContains("25 min of focus", substring = true)
+    }
+
+    @Test
+    fun abbreviatedDurationsAreSpokenInWholeWords() {
+        show(populated)
+
+        // Shown as "1 h 15 min" (three days of 25 minutes), spoken as words.
+        composeRule.onNodeWithTag(HistoryTestTags.CHART_SUMMARY)
+            .assertTextContains("1 h 15 min of focus", substring = true)
+            .assert(hasContentDescription("1 hour 15 minutes of focus in the last 7 days, 3 sessions."))
+        // Dates and times in the locale of the device, as the screen formats them.
+        val locale = Locale.getDefault()
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        // The card merges its children: the date is read first, then the duration in words.
+        list.performScrollToNode(hasTestTag(HistoryTestTags.session(2)))
+        composeRule.onNodeWithTag(HistoryTestTags.session(2)).assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ContentDescription,
+                listOf(date.format(today.minusDays(1)), "50 minutes of focus"),
+            ),
+        )
+        list.performScrollToNode(hasTestTag(HistoryTestTags.session(3)))
+        composeRule.onNodeWithTag(HistoryTestTags.session(3)).assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ContentDescription,
+                listOf("${date.format(today)} at ${time.format(LocalTime.of(9, 30))}", "25 minutes of focus"),
+            ),
+        )
     }
 
     @Test

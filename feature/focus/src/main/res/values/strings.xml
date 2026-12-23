@@ -2,15 +2,19 @@
 <resources>
     <string name="focus_title">Focus</string>
     <string name="focus_choose_length">Choose a session length</string>
+    <!-- Short label of a session length chip, for example "25 min". TalkBack reads focus_spoken_minutes instead. -->
     <string name="focus_preset_minutes">%1$d min</string>
     <string name="focus_start">Start</string>
     <string name="focus_pause">Pause</string>
     <string name="focus_resume">Resume</string>
     <string name="focus_cancel">Cancel session</string>
+    <!-- Remaining time inside the ring: minutes, then seconds, both two digits, for example "24:59". -->
     <string name="focus_remaining_time">%1$02d:%2$02d</string>
+    <!-- %1$s is a spoken duration such as "12 minutes" or "12 minutes 34 seconds". -->
     <string name="focus_ring_remaining">%1$s remaining</string>
     <string name="focus_ring_less_than_minute">Less than a minute remaining</string>
     <string name="focus_ring_done">Session complete</string>
+    <!-- %1$s is focus_spoken_minutes, %2$s is focus_spoken_seconds, for example "12 minutes 34 seconds". -->
     <string name="focus_spoken_minutes_seconds">%1$s %2$s</string>
     <plurals name="focus_spoken_minutes">
         <item quantity="one">%d minute</item>
