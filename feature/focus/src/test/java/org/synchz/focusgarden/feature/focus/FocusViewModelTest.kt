@@ -32,6 +32,7 @@ import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.RepositoryError
@@ -96,13 +97,17 @@ class FocusViewModelTest {
             return RepositoryResult.Success(body())
         }
 
-        override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+        /** Every tag passed to [startSession], in call order. */
+        val startedTags = mutableListOf<FocusTag>()
+
+        override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> =
             op("start") {
+                startedTags += tag
                 reconcile()
                 snapshot.value.activeSession ?: run {
                     createdCount++
                     val started = FocusRules.start(
-                        createdCount.toLong(), preset, clock.elapsedRealtimeMillis(),
+                        createdCount.toLong(), preset, clock.elapsedRealtimeMillis(), tag = tag,
                     )
                     snapshot.value = snapshot.value.copy(
                         activeSession = started,

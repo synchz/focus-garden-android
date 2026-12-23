@@ -1,5 +1,6 @@
 package org.synchz.focusgarden.core.data.room
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.time.DateTimeException
@@ -16,6 +17,9 @@ import org.synchz.focusgarden.core.domain.CompletedSession
  * @property preset Stable preset code, see [StoredCodes].
  * @property recordedLocalDate ISO date (yyyy-MM-dd) computed once when the row was written, in the
  * zone [recordedZoneId]. Never recomputed.
+ * @property tag Stable tag code, see [StoredCodes.tagCode]. A row from before version 3 gets
+ * [StoredCodes.TAG_GENERAL] from the column default. An unknown code reads as
+ * [org.synchz.focusgarden.core.domain.FocusTag.GENERAL]: it does not make the row unreadable.
  */
 @Entity(tableName = "completed_session")
 internal data class CompletedSessionEntity(
@@ -27,6 +31,7 @@ internal data class CompletedSessionEntity(
     val recordedAtEpochMillis: Long?,
     val recordedLocalDate: String?,
     val recordedZoneId: String?,
+    @ColumnInfo(defaultValue = "1") val tag: Int = StoredCodes.TAG_GENERAL,
 ) {
     /**
      * The record, or null when this version cannot read the row (unknown preset code, an
@@ -52,6 +57,7 @@ internal data class CompletedSessionEntity(
             recordedAtEpochMillis = recordedAtEpochMillis,
             recordedLocalDate = date,
             recordedZoneId = recordedZoneId,
+            tag = StoredCodes.tagOf(tag),
         )
     }
 
@@ -65,6 +71,7 @@ internal data class CompletedSessionEntity(
             recordedAtEpochMillis = record.recordedAtEpochMillis,
             recordedLocalDate = record.recordedLocalDate?.toString(),
             recordedZoneId = record.recordedZoneId,
+            tag = StoredCodes.tagCode(record.tag),
         )
     }
 }

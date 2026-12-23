@@ -31,6 +31,7 @@ import org.synchz.focusgarden.core.domain.ActiveSession
 import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.HistoryRules
@@ -100,7 +101,7 @@ class HistoryViewModelTest {
             error("History is read only")
         }
 
-        override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+        override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> =
             readOnlyViolation()
 
         override suspend fun pauseSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult> =

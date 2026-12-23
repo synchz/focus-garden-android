@@ -1,10 +1,11 @@
 package org.synchz.focusgarden.core.data.room
 
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.SessionStatus
 
 /**
- * The numbers stored for presets and statuses. They are written down here, and not taken from enum
+ * The numbers stored for presets, statuses and tags. They are written down here, and not taken from enum
  * names or ordinals, so renaming or reordering an enum value cannot change what is on disk. The
  * `when` expressions have no `else`, so adding an enum value does not compile until it gets a code.
  * Code 0 is never assigned: it marks a value that could not be mapped (see the 1 to 2 migration).
@@ -37,5 +38,30 @@ internal object StoredCodes {
         1 -> SessionStatus.RUNNING
         2 -> SessionStatus.PAUSED
         else -> null
+    }
+
+    /** Code of [FocusTag.GENERAL], also the column default that the 2 to 3 migration fills in. */
+    const val TAG_GENERAL = 1
+
+    fun tagCode(tag: FocusTag): Int = when (tag) {
+        FocusTag.GENERAL -> TAG_GENERAL
+        FocusTag.DEEP_WORK -> 2
+        FocusTag.STUDY -> 3
+        FocusTag.READING -> 4
+        FocusTag.CREATIVE -> 5
+    }
+
+    /**
+     * The tag for [code]. Unlike a preset or a status, a tag never affects timing or credit, so an
+     * unknown code (0, or one from a later version) reads as [FocusTag.GENERAL] and the session
+     * stays readable. An active row is rewritten from the domain value on its next change, so its
+     * unknown code then becomes [TAG_GENERAL]; completed rows are never rewritten.
+     */
+    fun tagOf(code: Int): FocusTag = when (code) {
+        2 -> FocusTag.DEEP_WORK
+        3 -> FocusTag.STUDY
+        4 -> FocusTag.READING
+        5 -> FocusTag.CREATIVE
+        else -> FocusTag.GENERAL
     }
 }

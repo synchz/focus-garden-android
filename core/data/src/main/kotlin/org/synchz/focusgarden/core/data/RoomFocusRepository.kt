@@ -25,6 +25,7 @@ import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.RepositoryError
@@ -90,13 +91,16 @@ internal class RoomFocusRepository(
         scope.launch { locked { } }
     }
 
-    override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> = locked {
+    override suspend fun startSession(
+        preset: FocusPreset,
+        tag: FocusTag,
+    ): RepositoryResult<ActiveSession> = locked {
         transact {
             val now = reading.now
             reconcile()
             draft.activeSession?.let { return@transact it }
             val id = lastIssuedSessionId + 1
-            val started = FocusRules.start(id, preset, now, startedAtEpochMillis = reading.wall)
+            val started = FocusRules.start(id, preset, now, startedAtEpochMillis = reading.wall, tag = tag)
             lastIssuedSessionId = id
             writeActive(started)
             draft = draft.copy(

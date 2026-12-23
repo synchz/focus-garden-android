@@ -69,6 +69,23 @@ internal val MIGRATION_1_2: Migration = object : Migration(1, 2) {
 }
 
 /**
+ * Version 2 to 3: every session gets a tag. Both session tables gain `tag INTEGER NOT NULL DEFAULT 1`,
+ * where 1 is [StoredCodes.TAG_GENERAL], so every existing row (active, completed and legacy rows
+ * without history fields) reads as General. No row is rewritten or dropped. `ALTER TABLE` keeps the
+ * tables, so their slot triggers stay; they are created again with `IF NOT EXISTS` only as a guard.
+ *
+ * The default is written unquoted to match the `@ColumnInfo(defaultValue = "1")` that Room
+ * validates against.
+ */
+internal val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `active_session` ADD COLUMN `tag` INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE `completed_session` ADD COLUMN `tag` INTEGER NOT NULL DEFAULT 1")
+        createSlotTriggers(db)
+    }
+}
+
+/**
  * Makes the two single-row tables refuse any slot other than 1, for both a fresh database
  * (created in [FocusDatabase]'s create callback) and a migrated one. Room has no annotation for a
  * CHECK constraint, and a trigger leaves the table definition, and so the exported schema, as Room

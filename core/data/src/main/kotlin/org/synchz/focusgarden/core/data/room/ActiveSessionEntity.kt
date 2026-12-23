@@ -1,5 +1,6 @@
 package org.synchz.focusgarden.core.data.room
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.synchz.focusgarden.core.domain.ActiveSession
@@ -21,6 +22,8 @@ import org.synchz.focusgarden.core.domain.ResumeAnchor
  * report one.
  * @property startedAtEpochMillis Wall clock at the first start. Null for a row migrated from
  * database version 1, which did not store it.
+ * @property tag Stable tag code, see [StoredCodes.tagCode]. A row from before version 3 gets
+ * [StoredCodes.TAG_GENERAL] from the column default.
  */
 @Entity(tableName = "active_session")
 internal data class ActiveSessionEntity(
@@ -32,6 +35,7 @@ internal data class ActiveSessionEntity(
     val lastResumeElapsedRealtimeMillis: Long,
     val lastResumeBootId: Long?,
     val startedAtEpochMillis: Long?,
+    @ColumnInfo(defaultValue = "1") val tag: Int = StoredCodes.TAG_GENERAL,
 ) {
     /** The session, or null when a code is unknown or a value is impossible for this version. */
     fun toDomainOrNull(): ActiveSession? {
@@ -44,6 +48,7 @@ internal data class ActiveSessionEntity(
             accumulatedElapsedMillis = accumulatedElapsedMillis,
             lastResumeMillis = lastResumeElapsedRealtimeMillis,
             startedAtEpochMillis = startedAtEpochMillis,
+            tag = StoredCodes.tagOf(tag),
         )
         val valid = sessionId > 0L &&
             accumulatedElapsedMillis in 0L..session.plannedMillis &&
@@ -68,6 +73,7 @@ internal data class ActiveSessionEntity(
             lastResumeElapsedRealtimeMillis = session.lastResumeMillis,
             lastResumeBootId = bootId,
             startedAtEpochMillis = session.startedAtEpochMillis,
+            tag = StoredCodes.tagCode(session.tag),
         )
     }
 }

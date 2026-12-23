@@ -18,6 +18,8 @@ enum class SessionStatus { RUNNING, PAUSED }
  * @property startedAtEpochMillis Wall clock reading ([WallClock]) at the first start. Kept
  * unchanged through pause, resume and process death. Used only to label history. Null for a
  * session that was stored before this field existed.
+ * @property tag The label chosen before the start. Kept through pause, resume and process death and
+ * copied into the [CompletedSession]. [FocusTag.GENERAL] for a session stored before tags existed.
  */
 data class ActiveSession(
     val id: Long,
@@ -26,6 +28,7 @@ data class ActiveSession(
     val accumulatedElapsedMillis: Long,
     val lastResumeMillis: Long,
     val startedAtEpochMillis: Long? = null,
+    val tag: FocusTag = FocusTag.DEFAULT,
 ) {
     /** The planned length of this session in milliseconds. */
     val plannedMillis: Long get() = preset.duration.inWholeMilliseconds

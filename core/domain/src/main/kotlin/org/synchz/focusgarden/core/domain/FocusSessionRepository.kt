@@ -66,11 +66,15 @@ interface FocusSessionRepository {
         get() = state.map { it.completedSessions }.distinctUntilChanged()
 
     /**
-     * Starts a running session with [preset] and returns it, and acknowledges earlier completions.
-     * If a session is still active, no new session is created: the active session is returned
-     * unchanged and [preset] is ignored.
+     * Starts a running session with [preset] and [tag] and returns it, and acknowledges earlier
+     * completions. If a session is still active, no new session is created: the active session is
+     * returned unchanged and [preset] and [tag] are ignored. The tag is stored with the session and
+     * copied into its completion record.
      */
-    suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession>
+    suspend fun startSession(
+        preset: FocusPreset,
+        tag: FocusTag = FocusTag.DEFAULT,
+    ): RepositoryResult<ActiveSession>
 
     /** Pauses session [expectedSessionId] if it is the running session. */
     suspend fun pauseSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult>

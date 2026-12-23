@@ -14,13 +14,15 @@ object FocusRules {
 
     /**
      * A new running session that starts counting at [nowMillis]. [startedAtEpochMillis] is the wall
-     * clock reading at this first start. It labels history and never affects the countdown.
+     * clock reading at this first start. It labels history and never affects the countdown, and
+     * neither does [tag].
      */
     fun start(
         id: Long,
         preset: FocusPreset,
         nowMillis: Long,
         startedAtEpochMillis: Long? = null,
+        tag: FocusTag = FocusTag.DEFAULT,
     ): ActiveSession = ActiveSession(
         id = id,
         preset = preset,
@@ -28,6 +30,7 @@ object FocusRules {
         accumulatedElapsedMillis = 0L,
         lastResumeMillis = nowMillis,
         startedAtEpochMillis = startedAtEpochMillis,
+        tag = tag,
     )
 
     /**
@@ -76,7 +79,8 @@ object FocusRules {
     /**
      * The completion record for [session], or null while it still has time left. The record is
      * stamped with [recordedAtEpochMillis] and with the local date of that instant in [zone],
-     * computed here once. [nowMillis] decides only whether the session is complete.
+     * computed here once, and carries the session's tag. [nowMillis] decides only whether the
+     * session is complete.
      */
     fun complete(
         session: ActiveSession,
@@ -94,6 +98,7 @@ object FocusRules {
             recordedAtEpochMillis = recordedAtEpochMillis,
             recordedLocalDate = Instant.ofEpochMilli(recordedAtEpochMillis).atZone(zone).toLocalDate(),
             recordedZoneId = zone.id,
+            tag = session.tag,
         )
     }
 }

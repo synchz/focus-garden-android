@@ -28,6 +28,7 @@ data class DailyFocusBucket(
  *
  * @property recordedZoneId The zone that [recordedLocalDate] was computed in, so a screen can show
  * the recorded time in the same zone as the stored date. Null for a record without history fields.
+ * @property tag The session's label. [FocusTag.GENERAL] for a record written before tags existed.
  * @property hasUnknownDate True for a record written before history fields existed. It counts in
  * the lifetime totals but in no day of the chart.
  */
@@ -39,6 +40,7 @@ data class HistoryEntry(
     val recordedAtEpochMillis: Long?,
     val recordedLocalDate: LocalDate?,
     val recordedZoneId: String? = null,
+    val tag: FocusTag = FocusTag.DEFAULT,
 ) {
     val hasUnknownDate: Boolean get() = recordedLocalDate == null
 }
@@ -54,6 +56,7 @@ data class HistoryEntry(
  * not in [days].
  * @property unreadableCompletedCount Stored completions that could not be read. Not counted in any
  * total, since their duration is unknown.
+ * @property streaks Current and best daily streaks, see [HistoryRules.streaks].
  */
 data class HistorySnapshot(
     val days: List<DailyFocusBucket>,
@@ -62,6 +65,7 @@ data class HistorySnapshot(
     val lifetimeFocusedMillis: Long,
     val unknownDateCount: Int,
     val unreadableCompletedCount: Int,
+    val streaks: FocusStreaks = FocusStreaks.NONE,
 ) {
     /** Focused time in the [days] window. */
     val windowFocusedMillis: Long get() = days.sumOf { it.focusedMillis }
@@ -113,7 +117,45 @@ object HistoryRules {
             lifetimeFocusedMillis = valid.sumOf { it.focusedMillis },
             unknownDateCount = valid.count { it.recordedLocalDate == null },
             unreadableCompletedCount = unreadableCompletedCount.coerceAtLeast(0),
+            streaks = streaksOf(valid, today),
         )
+    }
+
+    /**
+     * Current and best daily streaks of [sessions] as seen on [today]. See [FocusStreaks] for the
+     * rules. Invalid and duplicated records are dropped first, as in [derive].
+     */
+    fun streaks(sessions: List<CompletedSession>, today: LocalDate): FocusStreaks =
+        streaksOf(CompletedSessionOrdering.validNewestFirst(sessions), today)
+
+    /**
+     * The entries that match [filter] on [today], in the order given. [derive] already lists them
+     * newest first, so filtering its [HistorySnapshot.sessions] keeps that order.
+     */
+    fun filter(entries: List<HistoryEntry>, filter: HistoryFilter, today: LocalDate): List<HistoryEntry> =
+        entries.filter { filter.matches(it, today) }
+
+    private fun streaksOf(valid: List<CompletedSession>, today: LocalDate): FocusStreaks {
+        // A date after today (the clock was set back after recording) cannot belong to a run that
+        // ends today, and counting it in the best run would reward a clock change.
+        val activeDays = valid.mapNotNull { it.recordedLocalDate }.filter { !it.isAfter(today) }.toSortedSet()
+        if (activeDays.isEmpty()) return FocusStreaks.NONE
+        var best = 0
+        var run = 0
+        var previous: LocalDate? = null
+        for (day in activeDays) {
+            run = if (previous != null && previous.plusDays(1) == day) run + 1 else 1
+            best = maxOf(best, run)
+            previous = day
+        }
+        val activeToday = today in activeDays
+        var current = 0
+        var cursor = if (activeToday) today else today.minusDays(1)
+        while (cursor in activeDays) {
+            current++
+            cursor = cursor.minusDays(1)
+        }
+        return FocusStreaks(currentDays = current, bestDays = best, activeToday = activeToday)
     }
 
     /**
@@ -135,5 +177,66 @@ object HistoryRules {
         recordedAtEpochMillis = recordedAtEpochMillis,
         recordedLocalDate = recordedLocalDate,
         recordedZoneId = recordedZoneId,
+        tag = tag,
     )
+}
+
+/**
+ * Daily focus streaks. A day is a focus day when it holds at least one valid completed session by
+ * its stored [CompletedSession.recordedLocalDate]. Records without a stored date and records dated
+ * after today are not counted.
+ *
+ * @property currentDays Consecutive focus days ending today. While today has no completion yet the
+ * run ending yesterday still counts, because the user can keep it going today. Zero when neither
+ * today nor yesterday is a focus day.
+ * @property bestDays The longest run of consecutive focus days ever. Never below [currentDays].
+ * @property activeToday True when today is a focus day already.
+ */
+data class FocusStreaks(
+    val currentDays: Int,
+    val bestDays: Int,
+    val activeToday: Boolean,
+) {
+    companion object {
+        val NONE = FocusStreaks(currentDays = 0, bestDays = 0, activeToday = false)
+    }
+}
+
+/**
+ * How far back the History list reaches, by stored local date.
+ *
+ * @property days The number of calendar days, today included, or null for every session.
+ */
+enum class HistoryDateWindow(val days: Int?) {
+    LAST_7_DAYS(7),
+    LAST_30_DAYS(30),
+    ALL(null);
+
+    /**
+     * True when [date] is inside this window ending on [today]. A bounded window holds today and
+     * the days before it, built with [LocalDate.minusDays] so daylight saving never shifts it. A
+     * record without a stored date, or dated after today, is only in [ALL].
+     */
+    fun contains(date: LocalDate?, today: LocalDate): Boolean {
+        val length = days ?: return true
+        if (date == null || date.isAfter(today)) return false
+        return !date.isBefore(today.minusDays(length - 1L))
+    }
+}
+
+/**
+ * What the History list shows.
+ *
+ * @property window The date window, [HistoryDateWindow.ALL] by default.
+ * @property tag Only sessions with this tag, or null for every tag.
+ */
+data class HistoryFilter(
+    val window: HistoryDateWindow = HistoryDateWindow.ALL,
+    val tag: FocusTag? = null,
+) {
+    /** True when nothing is filtered out. */
+    val isUnfiltered: Boolean get() = window == HistoryDateWindow.ALL && tag == null
+
+    fun matches(entry: HistoryEntry, today: LocalDate): Boolean =
+        (tag == null || entry.tag == tag) && window.contains(entry.recordedLocalDate, today)
 }

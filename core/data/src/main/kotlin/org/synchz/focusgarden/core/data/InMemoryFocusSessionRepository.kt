@@ -9,6 +9,7 @@ import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.SessionMutationResult
@@ -37,7 +38,7 @@ class InMemoryFocusSessionRepository(
 
     override val state: StateFlow<FocusRepositoryState> = snapshot.asStateFlow()
 
-    override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+    override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> =
         synchronized(lock) {
             val now = clock.elapsedRealtimeMillis()
             val (reconciled, _) = reconcile(snapshot.value, now)
@@ -45,7 +46,7 @@ class InMemoryFocusSessionRepository(
                 // Still running or paused: keep it. An expired one was cleared by reconcile above.
                 return RepositoryResult.Success(it)
             }
-            val started = FocusRules.start(nextId++, preset, now, wallClock.currentTimeMillis())
+            val started = FocusRules.start(nextId++, preset, now, wallClock.currentTimeMillis(), tag)
             snapshot.value = reconciled.copy(
                 activeSession = started,
                 lastAcknowledgedCompletionId = reconciled.latestCompletionId(),

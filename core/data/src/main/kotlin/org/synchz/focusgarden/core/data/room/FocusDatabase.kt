@@ -7,8 +7,8 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * The on-device database. Version 2 is the current schema. Its JSON export is committed under
- * `core/data/schemas` next to version 1, which the migration test starts from. There is no
+ * The on-device database. Version 3 is the current schema. Its JSON export is committed under
+ * `core/data/schemas` next to versions 1 and 2, which the migration tests start from. There is no
  * destructive fallback: a future schema change must ship a migration.
  */
 @Database(
@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CompletedSessionEntity::class,
         RepositoryMetaEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 internal abstract class FocusDatabase : RoomDatabase() {
@@ -44,7 +44,7 @@ internal abstract class FocusDatabase : RoomDatabase() {
 
         /** Migrations and the slot triggers, shared by every way of opening the database. */
         fun RoomDatabase.Builder<FocusDatabase>.configured(): RoomDatabase.Builder<FocusDatabase> =
-            addMigrations(MIGRATION_1_2).addCallback(object : Callback() {
+            addMigrations(MIGRATION_1_2, MIGRATION_2_3).addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     createSlotTriggers(db)
                 }
