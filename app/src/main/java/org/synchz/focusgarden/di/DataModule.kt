@@ -8,9 +8,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import org.synchz.focusgarden.core.data.FocusPreferencesFactory
 import org.synchz.focusgarden.core.data.FocusRepositoryFactory
 import org.synchz.focusgarden.core.domain.BootIdentity
 import org.synchz.focusgarden.core.domain.Clock
+import org.synchz.focusgarden.core.domain.FocusPreferencesRepository
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.WallClock
 import org.synchz.focusgarden.core.domain.ZoneProvider
@@ -62,4 +64,9 @@ object DataModule {
         zoneProvider = zoneProvider,
         ioDispatcher = Dispatchers.IO,
     )
+
+    @Provides
+    @Singleton
+    fun provideFocusPreferencesRepository(@ApplicationContext context: Context): FocusPreferencesRepository =
+        FocusPreferencesFactory.create(context = context, ioDispatcher = Dispatchers.IO)
 }

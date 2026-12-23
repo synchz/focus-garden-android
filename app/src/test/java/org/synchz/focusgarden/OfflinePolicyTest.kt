@@ -1,6 +1,7 @@
 package org.synchz.focusgarden
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +39,21 @@ class OfflinePolicyTest {
                 text.contains("android.permission.ACCESS_NETWORK_STATE"),
             )
         }
+    }
+
+    @Test
+    fun theOnlyPermissionAnyModuleAsksForIsTheNotificationOne() {
+        val permissions = manifests.flatMap { file ->
+            Regex("""<uses-permission\s+android:name="([^"]+)"""").findAll(file.readText()).map { it.groupValues[1] }.toList()
+        }
+        assertEquals(listOf("android.permission.POST_NOTIFICATIONS"), permissions)
+    }
+
+    @Test
+    fun everyReceiverAndServiceIsNotExported() {
+        val components = Regex("""<(receiver|service)\b[^>]*>""", RegexOption.DOT_MATCHES_ALL).findAll(appManifest).toList()
+        assertTrue("the completion alarm receiver is declared", components.any { it.value.contains("CompletionAlarmReceiver") })
+        components.forEach { assertTrue("${it.value} is exported", it.value.contains("""android:exported="false"""")) }
     }
 
     @Test

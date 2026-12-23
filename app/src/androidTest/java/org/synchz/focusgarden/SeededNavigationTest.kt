@@ -42,6 +42,8 @@ import org.synchz.focusgarden.core.domain.testing.FakeClock
 import org.synchz.focusgarden.core.domain.testing.FakeWallClock
 import org.synchz.focusgarden.core.domain.testing.FakeZoneProvider
 import org.synchz.focusgarden.core.domain.testing.MINUTE
+import org.synchz.focusgarden.core.domain.testing.FakeFocusPreferencesRepository
+import org.synchz.focusgarden.feature.focus.FocusPreferencesViewModel
 import org.synchz.focusgarden.feature.focus.FocusRoute
 import org.synchz.focusgarden.feature.focus.FocusSessionTicker
 import org.synchz.focusgarden.feature.focus.FocusTestTags
@@ -115,6 +117,8 @@ class SeededNavigationTest {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
                 FocusViewModel::class.java -> FocusViewModel(repository, clock)
+                // FG-11: FocusRoute also needs the preferences ViewModel. Notifications stay off.
+                FocusPreferencesViewModel::class.java -> FocusPreferencesViewModel(FakeFocusPreferencesRepository())
                 GardenViewModel::class.java -> GardenViewModel(repository)
                 HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones)
                 else -> error("unexpected $modelClass")
@@ -122,12 +126,13 @@ class SeededNavigationTest {
         }
         val provider = ViewModelProvider(store, factory)
         val focus = provider[FocusViewModel::class.java]
+        val preferences = provider[FocusPreferencesViewModel::class.java]
         val garden = provider[GardenViewModel::class.java]
         val history = provider[HistoryViewModel::class.java]
         composeRule.setContent {
             FocusGardenTheme {
                 FocusGardenNavHost(
-                    focus = { FocusRoute(viewModel = focus) },
+                    focus = { FocusRoute(viewModel = focus, preferencesViewModel = preferences) },
                     garden = { GardenRoute(onStartFocusing = it, viewModel = garden) },
                     history = { HistoryRoute(onStartFocusing = it, viewModel = history) },
                     sessionTicker = { FocusSessionTicker(viewModel = focus) },
