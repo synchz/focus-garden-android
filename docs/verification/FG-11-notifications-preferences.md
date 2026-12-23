@@ -69,6 +69,21 @@ Not run:
 - Preferences across a real process death. The storage test uses a second repository in the same process, which may read SharedPreferences' in-memory cache.
 - `aat ui-test`, `aat visual-diff` and screenshots: the `aat` CLI is not installed here. Also not run: TalkBack, Switch Access, and any physical device run.
 
+## Merge with beta after FG-07 and FG-08
+
+Merging `origin/beta` (FG-07 #15 and FG-08 #16) into this branch conflicted in `CLAUDE.md`, `docs/verification/README.md` and `SeededNavigationTest`. Both sides were kept: the test factory now builds `FocusPreferencesViewModel` and the FG-08 `GardenViewModel(repository, SavedStateHandle())`. The FG-07 release APK check would have rejected FG-11's `POST_NOTIFICATIONS`, so it was added to `ALLOWED_PERMISSIONS` in `check-release-apk.sh`, and the self test fixture `testdata/release-manifest.xmltree.txt` was replaced with the real `aapt2 dump xmltree` of the merged release APK (it now also holds the non-exported `CompletionAlarmReceiver`).
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| Architecture check self test | `bash .github/scripts/test-check-architecture.sh` | 0 | `PASS: all 37 cases met their expectation.` |
+| Build, unit tests, lint, androidTest compile, release | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :core:data:compileDebugAndroidTestKotlin :app:assembleRelease` | 0 | `BUILD SUCCESSFUL in 3m 15s` |
+| Release APK check | `./.github/scripts/check-release-apk.sh app` | 0 | `check-release-apk: all checks passed` |
+| Release APK check self test | `bash .github/scripts/test-check-release-apk.sh` | 0 | `29 passed, 0 failed` |
+| Script syntax and workflow YAML | `bash -n .github/scripts/*.sh`, `yaml.safe_load` on `.github/workflows/*.yml` | 0 | No errors |
+
+Not run: instrumented tests, the release launch smoke and the emulator gate (no local emulator; CI runs them).
+
 ## Review findings
 
 `android-reviewer` (changes_requested). Each finding and what was done:
@@ -113,7 +128,7 @@ None. Toolkit defects and friction are logged outside the app repo (`<toolkit-de
 - A force-stop removes the alarm, and so does a reboot (which interrupts the session anyway).
 - A completion that arrives before the preferences are read gets no haptic. Preferences are read at start-up, well before any session can end.
 - The completion haptic, like the celebration, plays only when the Focus screen watched the session run in this composition.
-- Logs at info level stay in release builds. There is no R8 configuration yet (release is FG-07).
+- Logs at info level stay in release builds. The FG-07 R8 configuration does not strip them (`app/proguard-rules.pro` has no `-assumenosideeffects` rule).
 - CLAUDE.md records the toolkit at `527d975`, while the skills came from the clone at `6126e97`.
 
 ## Verdict

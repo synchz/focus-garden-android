@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -119,7 +120,7 @@ class SeededNavigationTest {
                 FocusViewModel::class.java -> FocusViewModel(repository, clock)
                 // FG-11: FocusRoute also needs the preferences ViewModel. Notifications stay off.
                 FocusPreferencesViewModel::class.java -> FocusPreferencesViewModel(FakeFocusPreferencesRepository())
-                GardenViewModel::class.java -> GardenViewModel(repository)
+                GardenViewModel::class.java -> GardenViewModel(repository, SavedStateHandle())
                 HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones)
                 else -> error("unexpected $modelClass")
             } as T

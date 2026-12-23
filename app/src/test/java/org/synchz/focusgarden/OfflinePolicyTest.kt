@@ -63,29 +63,104 @@ class OfflinePolicyTest {
         assertTrue(appManifest.contains("""android:fullBackupContent="@xml/backup_rules""""))
     }
 
+    private val legacyRules = File("src/main/res/xml/backup_rules.xml").readText()
+    private val extractionRules = File("src/main/res/xml/data_extraction_rules.xml").readText()
+
     @Test
-    fun cloudBackupAndDeviceTransferExcludeTheDatabaseAndRoot() {
-        val rules = File("src/main/res/xml/data_extraction_rules.xml").readText()
-        listOf("cloud-backup", "device-transfer").forEach { section ->
-            val body = Regex("<$section>(.*?)</$section>", RegexOption.DOT_MATCHES_ALL)
-                .find(rules)?.groupValues?.get(1)
-            assertTrue("missing <$section>", body != null)
-            assertFalse("<$section> includes something", body!!.contains("<include"))
-            listOf("database", "root").forEach { domain ->
-                assertTrue(
-                    "<$section> does not exclude $domain",
-                    body.contains("""<exclude domain="$domain" path="." />"""),
+    fun legacyBackupRulesExcludeEveryDomainAndIncludeNothing() {
+        assertEquals(emptyList<String>(), legacyBackupProblems(legacyRules))
+    }
+
+    @Test
+    fun cloudBackupAndDeviceTransferExcludeEveryDomainAndIncludeNothing() {
+        assertEquals(emptyList<String>(), dataExtractionProblems(extractionRules))
+    }
+
+    @Test
+    fun removingAnyLegacyExclusionIsReported() {
+        REQUIRED_DOMAINS.forEach { domain ->
+            val mutated = legacyRules.replace(excludeLine(domain), "")
+            assertTrue("mutation did not apply for $domain", mutated != legacyRules)
+            assertEquals(
+                listOf("backup_rules does not exclude $domain"),
+                legacyBackupProblems(mutated),
+            )
+        }
+    }
+
+    @Test
+    fun removingAnyExclusionFromEitherSectionIsReported() {
+        EXTRACTION_SECTIONS.forEach { section ->
+            REQUIRED_DOMAINS.forEach { domain ->
+                val mutated = mutateSection(extractionRules, section) {
+                    it.replace(excludeLine(domain), "")
+                }
+                assertEquals(
+                    listOf("<$section> does not exclude $domain"),
+                    dataExtractionProblems(mutated),
                 )
             }
         }
     }
 
     @Test
-    fun legacyBackupRulesExcludeTheDatabaseAndRoot() {
-        val rules = File("src/main/res/xml/backup_rules.xml").readText()
-        assertFalse(rules.contains("<include"))
-        listOf("database", "root").forEach { domain ->
-            assertTrue(rules.contains("""<exclude domain="$domain" path="." />"""))
+    fun anIncludeOrACommentedOutExclusionIsReported() {
+        val include = """<include domain="database" path="." />"""
+        assertEquals(
+            listOf("backup_rules has an <include>"),
+            legacyBackupProblems(
+                legacyRules.replace("</full-backup-content>", "$include</full-backup-content>"),
+            ),
+        )
+        EXTRACTION_SECTIONS.forEach { section ->
+            assertEquals(
+                listOf("<$section> has an <include>"),
+                dataExtractionProblems(mutateSection(extractionRules, section) { it + include }),
+            )
+        }
+        val commented = legacyRules.replace(excludeLine("database"), "<!-- ${excludeLine("database")} -->")
+        assertEquals(listOf("backup_rules does not exclude database"), legacyBackupProblems(commented))
+    }
+
+    private companion object {
+        val REQUIRED_DOMAINS = listOf("root", "file", "database", "sharedpref", "external")
+        val EXTRACTION_SECTIONS = listOf("cloud-backup", "device-transfer")
+
+        fun excludeLine(domain: String) = """<exclude domain="$domain" path="." />"""
+
+        fun stripComments(xml: String) = xml.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+
+        fun sectionRegex(section: String) = Regex("<$section>(.*?)</$section>", RegexOption.DOT_MATCHES_ALL)
+
+        /** Problems in one rules body: an `<include>`, or a required domain without `path="."` exclusion. */
+        fun exclusionProblems(body: String, where: String): List<String> {
+            val problems = mutableListOf<String>()
+            if (body.contains("<include")) problems += "$where has an <include>"
+            REQUIRED_DOMAINS.forEach { domain ->
+                val exclude = Regex("""<exclude\s+domain="$domain"\s+path="\."\s*/>""")
+                if (!exclude.containsMatchIn(body)) problems += "$where does not exclude $domain"
+            }
+            return problems
+        }
+
+        fun legacyBackupProblems(xml: String): List<String> =
+            exclusionProblems(stripComments(xml), "backup_rules")
+
+        fun dataExtractionProblems(xml: String): List<String> {
+            val text = stripComments(xml)
+            return EXTRACTION_SECTIONS.flatMap { section ->
+                val body = sectionRegex(section).find(text)?.groupValues?.get(1)
+                if (body == null) listOf("missing <$section>") else exclusionProblems(body, "<$section>")
+            }
+        }
+
+        /** Applies [change] to the body of [section] only and checks the mutation took effect. */
+        fun mutateSection(xml: String, section: String, change: (String) -> String): String {
+            val match = sectionRegex(section).find(xml) ?: error("missing <$section>")
+            val body = match.groupValues[1]
+            val changed = change(body)
+            check(changed != body) { "mutation did not apply to <$section>" }
+            return xml.replaceRange(match.range, "<$section>$changed</$section>")
         }
     }
 }

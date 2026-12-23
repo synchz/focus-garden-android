@@ -1,5 +1,7 @@
 package org.synchz.focusgarden.feature.garden
 
+import org.synchz.focusgarden.core.domain.GardenMilestone
+
 /** Test tags for the Garden screen, so UI tests can find each element. */
 object GardenTestTags {
     const val TITLE = "garden_title"
@@ -37,8 +39,41 @@ object GardenTestTags {
     /** The notice that some stored sessions could not be read. */
     const val UNREADABLE_NOTICE = "garden_unreadable_notice"
 
+    /** The milestone progress card in the grid. */
+    const val MILESTONES = "garden_milestones"
+
+    /** The latest milestone reached, in [MILESTONES]. */
+    const val MILESTONE_LATEST = "garden_milestone_latest"
+
+    /** The next milestone and the plants still needed, or "every milestone reached". */
+    const val MILESTONE_NEXT = "garden_milestone_next"
+
+    /** The progress bar towards the next milestone. Absent when every milestone is reached. */
+    const val MILESTONE_PROGRESS = "garden_milestone_progress"
+
+    /** The first milestone named on the empty garden. */
+    const val EMPTY_FIRST_MILESTONE = "garden_empty_first_milestone"
+
+    /** The content of the plant detail sheet (or dialog, with reduced motion). */
+    const val DETAIL_SHEET = "garden_detail_sheet"
+    const val DETAIL_TITLE = "garden_detail_title"
+    const val DETAIL_STAGE = "garden_detail_stage"
+    const val DETAIL_SPECIES = "garden_detail_species"
+    const val DETAIL_DURATION = "garden_detail_duration"
+    const val DETAIL_DATE = "garden_detail_date"
+
+    /** "Plant N of M". */
+    const val DETAIL_NUMBER = "garden_detail_number"
+
+    /** The Close button of the plant detail. */
+    const val DETAIL_CLOSE = "garden_detail_close"
+
     private const val PLANT_PREFIX = "garden_plant_"
+    private const val MILESTONE_PREFIX = "garden_milestone_row_"
 
     /** Tag of the plant for session [sessionId]. */
     fun plant(sessionId: Long): String = PLANT_PREFIX + sessionId
+
+    /** Tag of the row for [milestone] in [MILESTONES]. */
+    fun milestone(milestone: GardenMilestone): String = MILESTONE_PREFIX + milestone.name.lowercase()
 }

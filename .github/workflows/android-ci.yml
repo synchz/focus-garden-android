@@ -17,7 +17,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -43,6 +43,9 @@ jobs:
       - name: Check architecture boundaries
         run: .github/scripts/check-architecture.sh
 
+      - name: Test the release APK check
+        run: .github/scripts/test-check-release-apk.sh
+
       - name: Unit tests
         # :core:data is an Android library, so its unit tests run in testDebugUnitTest.
         run: ./gradlew :core:domain:test testDebugUnitTest
@@ -63,8 +66,10 @@ jobs:
             echo "Exported Room schema matches the committed files."
           fi
 
+      # lintRelease adds the release variant (lintVitalRelease inside assembleRelease covers fatal
+      # issues only).
       - name: Lint
-        run: ./gradlew lintDebug
+        run: ./gradlew lintDebug lintRelease
 
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug
@@ -81,6 +86,34 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
           retention-days: 14
+
+      # Unsigned release build with R8 and resource shrinking, so a keep rule regression fails the
+      # PR instead of the first release. No signing key is used or needed.
+      - name: Assemble release APK (R8, unsigned)
+        run: ./gradlew :app:assembleRelease
+
+      # Reads the packaged APK and the R8 mapping: offline-only permissions, exported components,
+      # not debuggable, backup off, no missing rules, obfuscation on, reflective classes kept.
+      - name: Check release APK and R8 output
+        run: .github/scripts/check-release-apk.sh app
+
+      - name: Checksum the release APK
+        working-directory: app/build/outputs/apk/release
+        run: sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256
+
+      - name: Upload release APK and R8 mapping
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: focus-garden-release-unsigned-apk
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk.sha256
+            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/mapping/release/configuration.txt
+            app/build/outputs/mapping/release/seeds.txt
+            app/build/outputs/mapping/release/usage.txt
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Upload test and lint reports
         if: always()
@@ -123,6 +156,24 @@ jobs:
       - name: Assemble debug APK and instrumented test APK
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest
 
+      # R8 defects show only at run time, so the minified build is launched too. It is signed with a
+      # throwaway key generated on this runner for this run only: not a secret, never committed,
+      # never uploaded, and not the key of a real release.
+      - name: Assemble and sign the release APK for the launch smoke
+        run: |
+          ./gradlew :app:assembleRelease
+          ks="$RUNNER_TEMP/release-smoke.jks"
+          keytool -genkeypair -keystore "$ks" -storepass release-smoke -keypass release-smoke \
+            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Focus Garden CI smoke" -noprompt
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          mkdir -p release-smoke
+          "$build_tools/apksigner" sign \
+            --ks "$ks" --ks-key-alias smoke \
+            --ks-pass pass:release-smoke --key-pass pass:release-smoke \
+            --out release-smoke/app-release-smoke-signed.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          "$build_tools/apksigner" verify release-smoke/app-release-smoke-signed.apk
+
       - name: Checksum the APK
         run: |
           mkdir -p launch-evidence
@@ -153,6 +204,8 @@ jobs:
             # wiped first so a leftover session cannot change what the app tests see.
             adb shell pm clear org.synchz.focusgarden
             ./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
+            # Last, so a failure here cannot hide the results above: the minified release build.
+            bash .github/scripts/release-launch-smoke.sh release-smoke/app-release-smoke-signed.apk launch-evidence/release
 
       - name: Upload launch evidence
         if: always()
