@@ -1,5 +1,6 @@
 package org.synchz.focusgarden.feature.garden
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -19,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,8 +31,10 @@ import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.GardenMilestone
 import org.synchz.focusgarden.core.domain.GardenRules
 import org.synchz.focusgarden.core.domain.InterruptedSession
+import org.synchz.focusgarden.core.domain.PlantSpecies
 import org.synchz.focusgarden.core.domain.PlantStage
 import org.synchz.focusgarden.core.domain.RepositoryError
 import org.synchz.focusgarden.core.domain.RepositoryResult
@@ -128,17 +132,18 @@ class GardenViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun newViewModel(): GardenViewModel {
+    private fun newViewModel(handle: SavedStateHandle = SavedStateHandle()): GardenViewModel {
         val store = ViewModelStore().also { stores += it }
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = GardenViewModel(repository) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = GardenViewModel(repository, handle) as T
         }
         return ViewModelProvider(store, factory).get(GardenViewModel::class.java)
     }
 
     /** Creates the ViewModel and keeps its WhileSubscribed state collected for the whole test. */
-    private fun TestScope.createViewModel(): GardenViewModel = newViewModel().also { viewModel ->
+    private fun TestScope.createViewModel(handle: SavedStateHandle = SavedStateHandle()): GardenViewModel =
+        newViewModel(handle).also { viewModel ->
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
     }
 
@@ -372,6 +377,155 @@ class GardenViewModelTest {
             listOf(PlantStage.SEED to 1, PlantStage.MATURE_TREE to 2),
             state.shownStageCounts.toList(),
         )
+    }
+
+    @Test
+    fun noPlantIsSelectedAtFirst() = runTest {
+        ready(listOf(completed(1)))
+        val viewModel = createViewModel()
+
+        assertNull(viewModel.populated.selectedPlant)
+    }
+
+    @Test
+    fun selectingAPlantOpensItsDetailAndDismissingClosesIt() = runTest {
+        ready((1L..3L).map { completed(it, FocusPreset.MINUTES_15) })
+        val viewModel = createViewModel()
+
+        viewModel.onPlantSelected(2L)
+
+        val detail = viewModel.populated.selectedPlant!!
+        assertEquals(2L, detail.sessionId)
+        assertEquals(PlantStage.SPROUT, detail.stage)
+        assertEquals(2, detail.plantNumber)
+        assertEquals(3, detail.lifetimePlantCount)
+        assertEquals(PlantSpecies.forVariant(detail.plant.variant), detail.species)
+        assertEquals(LocalDate.of(2026, 12, 1), detail.recordedLocalDate)
+
+        viewModel.onDetailDismissed()
+
+        assertNull(viewModel.populated.selectedPlant)
+    }
+
+    @Test
+    fun selectingAnotherPlantReplacesTheDetail() = runTest {
+        ready((1L..3L).map { completed(it) })
+        val viewModel = createViewModel()
+
+        viewModel.onPlantSelected(1L)
+        viewModel.onPlantSelected(3L)
+
+        assertEquals(3L, viewModel.populated.selectedPlant!!.sessionId)
+        assertEquals(3, viewModel.populated.selectedPlant!!.plantNumber)
+    }
+
+    @Test
+    fun anIdWithoutAShownPlantOpensNothing() = runTest {
+        // 30 sessions: ids 1 and 2 are older than the 28 shown.
+        ready((1L..30L).map { completed(it) })
+        val viewModel = createViewModel()
+
+        viewModel.onPlantSelected(1L)
+        assertNull(viewModel.populated.selectedPlant)
+
+        viewModel.onPlantSelected(99L)
+        assertNull(viewModel.populated.selectedPlant)
+    }
+
+    @Test
+    fun theDetailCountsHiddenOlderPlants() = runTest {
+        ready((1L..30L).map { completed(it) })
+        val viewModel = createViewModel()
+
+        viewModel.onPlantSelected(3L)
+
+        assertEquals(3, viewModel.populated.selectedPlant!!.plantNumber)
+        assertEquals(30, viewModel.populated.selectedPlant!!.lifetimePlantCount)
+    }
+
+    @Test
+    fun theSelectionIsKeptInSavedStateForARecreatedViewModel() = runTest {
+        ready((1L..3L).map { completed(it) })
+        val handle = SavedStateHandle()
+        createViewModel(handle).onPlantSelected(2L)
+
+        // A new ViewModel restored from the same saved state, as after process death.
+        val restored = createViewModel(handle)
+
+        assertEquals(2L, restored.populated.selectedPlant!!.sessionId)
+    }
+
+    @Test
+    fun aRestoredSelectionOfAHiddenPlantOpensNothing() = runTest {
+        ready((1L..30L).map { completed(it) })
+        val handle = SavedStateHandle()
+        createViewModel(handle).onPlantSelected(1L)
+
+        assertNull(createViewModel(handle).populated.selectedPlant)
+    }
+
+    @Test
+    fun openingAPlantKeepsThePlantListInstance() = runTest {
+        ready((1L..3L).map { completed(it) })
+        val viewModel = createViewModel()
+        val before = viewModel.populated.plants
+
+        viewModel.onPlantSelected(2L)
+
+        // Same instance: the grid cells are not handed a new list when only the selection changes.
+        assertTrue(before === viewModel.populated.plants)
+    }
+
+    @Test
+    fun theDetailClosesWhileTheGardenIsNotReadyAndReturnsWithIt() = runTest {
+        ready((1L..2L).map { completed(it) })
+        val viewModel = createViewModel()
+        viewModel.onPlantSelected(1L)
+
+        repository.snapshot.update { it.copy(status = RepositoryStatus.Failed(RepositoryError("disk"))) }
+        assertEquals(GardenUiState.Failed(canRetry = true), viewModel.uiState.value)
+
+        repository.snapshot.update { it.copy(status = RepositoryStatus.Ready) }
+        assertEquals(1L, viewModel.populated.selectedPlant!!.sessionId)
+    }
+
+    @Test
+    fun anOpenDetailFollowsANewCompletion() = runTest {
+        ready((1L..2L).map { completed(it) })
+        val viewModel = createViewModel()
+        viewModel.onPlantSelected(2L)
+        assertEquals(2, viewModel.populated.selectedPlant!!.plantNumber)
+
+        ready((1L..3L).map { completed(it) })
+
+        // Plant 2 is still number 2, now of 3.
+        assertEquals(2, viewModel.populated.selectedPlant!!.plantNumber)
+        assertEquals(3, viewModel.populated.selectedPlant!!.lifetimePlantCount)
+    }
+
+    @Test
+    fun milestonesFollowTheLifetimeCount() = runTest {
+        val viewModel = createViewModel()
+
+        ready((1L..4L).map { completed(it) })
+        assertEquals(GardenMilestone.FIRST_SPROUT, viewModel.populated.milestones.latest)
+        assertEquals(GardenMilestone.BUDDING_PATCH, viewModel.populated.milestones.next)
+        assertEquals(1, viewModel.populated.milestones.plantsToNext)
+
+        ready((1L..5L).map { completed(it) })
+        assertEquals(GardenMilestone.BUDDING_PATCH, viewModel.populated.milestones.latest)
+
+        // 30 lifetime plants, 28 shown: every milestone is reached.
+        ready((1L..30L).map { completed(it) })
+        assertTrue(viewModel.populated.milestones.isComplete)
+        assertEquals(30, viewModel.populated.milestones.lifetimePlantCount)
+    }
+
+    @Test
+    fun fromWithASelectionOnAnEmptyGardenIsStillEmpty() {
+        val state = GardenUiState.from(FocusRepositoryState(status = RepositoryStatus.Ready), selectedSessionId = 1L)
+
+        assertEquals(GardenUiState.Ready.Empty(), state)
     }
 
     @Test

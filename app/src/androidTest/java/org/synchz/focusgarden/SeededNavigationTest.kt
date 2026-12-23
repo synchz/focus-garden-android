@@ -118,7 +118,7 @@ class SeededNavigationTest {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
                 FocusViewModel::class.java -> FocusViewModel(repository, clock)
-                GardenViewModel::class.java -> GardenViewModel(repository)
+                GardenViewModel::class.java -> GardenViewModel(repository, SavedStateHandle())
                 HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones, SavedStateHandle())
                 else -> error("unexpected $modelClass")
             } as T

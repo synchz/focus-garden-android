@@ -52,6 +52,8 @@ Approved by:
 - [FG-04: Focus screen polish](FG-04-focus-polish.md)
 - [FG-05: Garden screen and Garden and History rules](FG-05-garden-and-history-rules.md)
 - [FG-06: History screen, three tab navigation and API 34 emulator gate](FG-06-history-and-navigation.md)
+- [FG-07: Release build with R8 and security hardening](FG-07-release-r8-security.md)
+- [FG-08: Garden plant detail, milestones and accessibility polish](FG-08-garden-polish-a11y.md)
 - [FG-09: Session tags, streaks, History filters, share summary and Room v3](FG-09-history-tags-streaks-room-v3.md)
 - [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
 - [Phone checklist before main](real-device-check.md)
