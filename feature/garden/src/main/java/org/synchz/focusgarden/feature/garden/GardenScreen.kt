@@ -45,11 +45,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -183,12 +185,18 @@ private fun Loading(reduceMotion: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(GardenSpacing.sm),
         modifier = Modifier
-            // One spoken item, announced when it appears: "Loading your garden".
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .testTag(GardenTestTags.LOADING),
+            .testTag(GardenTestTags.LOADING)
+            // One spoken item, announced when it appears: "Loading your garden", with the spinner's
+            // indeterminate progress on the same node.
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                if (!reduceMotion) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+            },
     ) {
         // An indeterminate spinner never stops moving, so reduced motion shows the text alone.
-        if (!reduceMotion) CircularProgressIndicator()
+        // Its own progressSemantics merge its descendants, which makes it a separate node that
+        // does not merge into this Column; the Column carries the progress info instead.
+        if (!reduceMotion) CircularProgressIndicator(modifier = Modifier.clearAndSetSemantics {})
         Text(
             text = stringResource(R.string.garden_loading),
             style = MaterialTheme.typography.bodyMedium,
@@ -204,8 +212,8 @@ private fun Failed(state: GardenUiState.Failed, onRetry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(GardenSpacing.xs),
         modifier = Modifier
             // The message and its hint are one item, announced when the error appears.
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .testTag(GardenTestTags.ERROR),
+            .testTag(GardenTestTags.ERROR)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     ) {
         Text(
             text = stringResource(R.string.garden_load_error),

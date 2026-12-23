@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 App commit: branch `feat/fg-08-garden-polish-a11y`, based on `beta` at 8a7fd68. The results below are for the tree committed in this PR.
-Toolkit commit: the clone used in this session is at 6126e977a1af71caa24653e8ae47a6ba87b6224d, not the 527d975 recorded in CLAUDE.md (see Known limitations).
+Toolkit commit: the clone used in this session is at 6126e977a1af71caa24653e8ae47a6ba87b6224d (plugin `agent-toolkit-for-android`, version 0.2.0-rc.1), not 527d975. CLAUDE.md now records both (see Known limitations).
 Claude Code version: not recorded (the `claude` CLI was not on PATH in the session).
 Claude model: claude-opus-5-5
 
@@ -90,6 +90,27 @@ Not run:
 - TalkBack walkthrough, system font at 200% on a device, right-to-left layout and a physical device: not done.
 - Measured performance (Macrobenchmark, `aat perf-record` and `aat perf-compare`): not run, because the project has no benchmark module or baseline profile.
 
+## CI on head a5defd7 and the fix
+
+The first CI run on the PR head a5defd7 was Android CI run 51433537625. Job `build` passed. Job `emulator-launch` (API 34) failed at "Launch smoke check and instrumented tests": `Tests on emulator-5554 - 14 failed: There was 9 failure(s).` 9 of 86 `:app` instrumented tests failed, all in `GardenScreenTest`, so `:app:connectedDebugAndroidTest` failed.
+
+Failing tests and causes:
+
+- `detailShowsStageSpeciesDurationDateAndNumber`, `detailNumbersCountOlderHiddenPlants`, `undatedPlantDetailSaysUnknownDate`, `detailContentAt200PercentFontInLandscapeKeepsCloseReachable`, `sheetWithMotionOpensFromStateAndClosesWithItsCloseButton`, `threePlantsReachFirstSproutAndPointAtBuddingPatch`, `milestonesStayReadableAt200PercentFont` and `milestonesCountLifetimePlantsNotShownOnes`: no node matched the `garden_detail_*` or `garden_milestone_row_*` tag. In `DetailRow` (`PlantDetailSheet.kt`) and `MilestoneRow` (`MilestoneCard.kt`), `.testTag(...)` came after `.clearAndSetSemantics { ... }`. The clearing modifier drops the semantics of the modifiers after it, and the tag with them. Fix: the tag is now set inside the `clearAndSetSemantics` block, as the plant tile already does.
+- `loadingWithMotionShowsTheSpinnerInTheSameItem`: `Failed to assert the following: (ProgressBarRangeInfo = ...)` on the tagged Loading node. The maintainer review put this down to tag order. Moving the tag is not enough on its own. `CircularProgressIndicator` applies `progressSemantics()`, which uses `semantics(mergeDescendants = true)`, and a merging child is never merged into a merging parent, so its `ProgressBarRangeInfo` stayed on a separate node. Fix: the spinner's own semantics are cleared, and the Loading column sets `progressBarRangeInfo = Indeterminate` when motion is on (with reduced motion there is no spinner and no progress info, which `loadingIsOneAnnouncedItemAndDrawsNoSpinnerWithReducedMotion` checks). The Loading and Error columns now also put `testTag` before their merging `semantics` modifier, for consistency. The Error tests passed in run 51433537625.
+
+No test was changed or removed. The other `testTag` after `semantics(mergeDescendants = true)` cases (the unreadable-sessions notice in Garden, and two in History that FG-08 did not touch) use a plain merge with no merging child, and their tests passed in that run. They are left as they are.
+
+CI results for the head with this fix: not seen when this record was written. The fix is verified locally only by compilation, unit tests and lint (below), not on an emulator.
+
+Local checks on the fix, run on the workstation with JDK 17.0.21:
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL`; 307 JVM tests, 0 failures, 0 errors; `:feature:garden` lint no issues, `:app` lint 0 errors and 18 warnings (unchanged) |
+| Instrumented tests | `./gradlew connectedDebugAndroidTest` | not run | no local emulator, by instruction; CI runs them |
+
 ## Review findings
 
 - `ui-impl`:
@@ -129,12 +150,12 @@ Not run:
 
 ## Known limitations
 
-- The Compose UI tests have not run. They might need fixes on the CI emulator, in particular window focus for the Back test and the timing of the sheet with motion.
+- The Compose UI tests first ran in CI on a5defd7 and 9 failed (see "CI on head a5defd7 and the fix"). Their run on the fixed head has not been seen.
 - The expected strings assume an English device locale, as the existing Garden tests already do.
 - With motion on, the sheet slides as the system animator scale allows. Only the reduced-motion path (`Dialog`) is known to have no slide.
-- Toolkit drift: CLAUDE.md records revision 527d975 under the plugin name `android-agent-toolkit`, but the session loaded `agent-toolkit-for-android` from a clone at 6126e97. This was logged as a toolkit defect outside the repo.
+- Toolkit drift: CLAUDE.md recorded only revision 527d975 under the plugin name `android-agent-toolkit`, but the session loaded `agent-toolkit-for-android` from a clone at 6126e97. This was logged as a toolkit defect outside the repo. CLAUDE.md now also records the 6126e97 clone used for FG-08.
 
 ## Verdict
 
-PASS for levels 1 to 4 (build, unit tests, lint, architecture). NOT RUN for instrumented tests, device and TalkBack.
+PASS for levels 1 to 4 (build, unit tests, lint, architecture). Instrumented tests: FAILED on a5defd7 (9 of 86, run 51433537625); not seen on the fixed head. NOT RUN for a physical device and TalkBack.
 Approved by: pending maintainer review.

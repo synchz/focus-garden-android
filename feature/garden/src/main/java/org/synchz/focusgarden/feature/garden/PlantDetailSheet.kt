@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -184,8 +185,11 @@ private fun DetailRow(labelRes: Int, value: String, tag: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clearAndSetSemantics { contentDescription = spoken }
-            .testTag(tag),
+            // The tag is set inside clearAndSetSemantics: a testTag modifier after it would be cleared.
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                testTag = tag
+            },
     ) {
         Text(
             text = label,

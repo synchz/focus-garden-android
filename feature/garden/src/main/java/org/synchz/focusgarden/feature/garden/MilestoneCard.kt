@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import org.synchz.focusgarden.core.domain.GardenMilestone
@@ -103,8 +104,11 @@ private fun MilestoneRow(milestone: GardenMilestone, reached: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clearAndSetSemantics { contentDescription = spoken }
-            .testTag(GardenTestTags.milestone(milestone)),
+            // The tag is set inside clearAndSetSemantics: a testTag modifier after it would be cleared.
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                testTag = GardenTestTags.milestone(milestone)
+            },
     ) {
         Text(
             text = if (reached) CHECK_MARK else OPEN_MARK,
