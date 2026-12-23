@@ -24,7 +24,7 @@ import org.synchz.focusgarden.feature.history.HistoryTestTags
 import org.synchz.focusgarden.ui.navigation.AppTestTags
 
 /**
- * The real app (real Hilt graph, Room repository) behind the three tab bottom navigation. Switching
+ * The real app (real Hilt graph, Room repository) behind the three tab navigation bar or rail. Switching
  * tabs must never cancel, reset or duplicate the active session, and must not recreate the Focus
  * ViewModel. Every test ends in Idle, like the other tests on the app database.
  */
@@ -36,9 +36,13 @@ class BottomNavigationTest {
     val rules: RuleChain = RuleChain.outerRule(Timeout.seconds(120)).around(composeRule)
 
     @Test
-    fun barShowsThreeDestinationsAndSwitchesBetweenThem() {
+    fun chromeShowsThreeDestinationsAndSwitchesBetweenThem() {
         awaitStartEnabled()
-        composeRule.onNodeWithTag(AppTestTags.NAV_BAR).assertIsDisplayed()
+        // The chrome follows the window width: the bar on a phone in portrait, the rail on a
+        // tablet, a foldable or in landscape. Exactly one of them is shown.
+        val bars = composeRule.onAllNodesWithTag(AppTestTags.NAV_BAR).fetchSemanticsNodes().size
+        val rails = composeRule.onAllNodesWithTag(AppTestTags.NAV_RAIL).fetchSemanticsNodes().size
+        check(bars + rails == 1) { "expected one navigation bar or rail, found $bars bars and $rails rails" }
         composeRule.onNodeWithTag(AppTestTags.NAV_FOCUS).assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag(AppTestTags.NAV_GARDEN).assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithTag(AppTestTags.NAV_HISTORY).assertIsDisplayed().assertIsNotSelected()
