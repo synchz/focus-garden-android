@@ -1,0 +1,105 @@
+{
+  "ok": false,
+  "result": {
+    "accessibilityProblems": [],
+    "composeMigration": "not applicable",
+    "device": {
+      "emulatorApi34": "blocked",
+      "gap": "Physical-device verification gap: no emulator or physical device evidence passed for this revision; only structural and host-side checks ran.",
+      "level": "structural",
+      "notes": [],
+      "physicalDevice": "blocked",
+      "reasons": {
+        "emulator-api34": "no revision given",
+        "physical-device": "no revision given"
+      },
+      "revision": null
+    },
+    "interactionProblems": [
+      {
+        "control": "garden_plant_3",
+        "expected": "detail open for the plant",
+        "kind": "broken-state-transition",
+        "message": "garden_plant_3 did not reach the expected state",
+        "observed": "not_run"
+      },
+      {
+        "control": "garden_detail_close",
+        "expected": "detail closed, onDetailDismiss once",
+        "kind": "broken-state-transition",
+        "message": "garden_detail_close did not reach the expected state",
+        "observed": "not_run"
+      },
+      {
+        "control": "garden_retry",
+        "expected": "onRetry once",
+        "kind": "broken-state-transition",
+        "message": "garden_retry did not reach the expected state",
+        "observed": "not_run"
+      },
+      {
+        "control": "garden_start_focusing",
+        "expected": "onStartFocusing once",
+        "kind": "broken-state-transition",
+        "message": "garden_start_focusing did not reach the expected state",
+        "observed": "not_run"
+      }
+    ],
+    "layers": {
+      "T03": {
+        "name": "unit and coroutine",
+        "tests": [
+          "GardenViewModelTest (27 tests)"
+        ],
+        "verdict": "passed"
+      },
+      "T04": {
+        "name": "data and integration",
+        "tests": [],
+        "verdict": "not_run"
+      },
+      "T05": {
+        "name": "UI interaction",
+        "tests": [
+          "GardenScreenTest.tappingAPlantOpensItsDetailAndCloseDismissesIt",
+          "GardenScreenTest.backDismissesTheDetailAndStaysOnTheGarden",
+          "GardenScreenTest.sheetWithMotionOpensFromStateAndClosesWithItsCloseButton"
+        ],
+        "verdict": "failed"
+      },
+      "T06": {
+        "name": "visual regression",
+        "tests": [],
+        "verdict": "not_run"
+      },
+      "T07": {
+        "name": "accessibility and motion",
+        "tests": [
+          "GardenScreenTest.plantTileIsAButtonWithAClickLabelAndOneSpokenSentence",
+          "GardenScreenTest.detailContentAt200PercentFontInLandscapeKeepsCloseReachable"
+        ],
+        "verdict": "passed"
+      },
+      "T08": {
+        "name": "device and end to end",
+        "tests": [],
+        "verdict": "not_run"
+      }
+    },
+    "motionNote": "no animation declared",
+    "motionProblems": [],
+    "ok": false,
+    "requiredLayers": [
+      "T03",
+      "T05",
+      "T07"
+    ],
+    "screen": "GardenScreen",
+    "staticRenderMatch": false,
+    "staticRenderNote": "",
+    "testFramework": "compose-ui-test",
+    "toolkit": "compose"
+  },
+  "schemaVersion": 1,
+  "tool": "aat ui-test"
+}

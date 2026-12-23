@@ -52,4 +52,47 @@
     <!-- Spoken description of one plant. %1$s stage name, %2$s focus length in words, %3$s localized date. -->
     <string name="garden_plant_description">%1$s, %2$s of focus, completed %3$s</string>
     <string name="garden_plant_description_unknown_date">%1$s, %2$s of focus, date unknown</string>
+    <string name="garden_load_error_hint">Your completed sessions are still saved. Try again.</string>
+    <string name="garden_load_error_hint_no_retry">Your completed sessions are still saved. Close and reopen the app to try again.</string>
+    <string name="garden_retry_description">Retry loading your garden</string>
+    <string name="garden_plant_click_label">Show plant details</string>
+    <!-- Milestones -->
+    <string name="garden_milestones_title">Milestones</string>
+    <string name="garden_milestone_first_sprout">First Sprout</string>
+    <string name="garden_milestone_budding_patch">Budding Patch</string>
+    <string name="garden_milestone_thriving_grove">Thriving Grove</string>
+    <string name="garden_milestone_full_bed">Full Bed</string>
+    <string name="garden_milestone_none_yet">No milestone yet</string>
+    <string name="garden_milestone_latest">Reached: %1$s</string>
+    <plurals name="garden_milestone_next">
+        <item quantity="one">Next: %2$s, %1$d more plant to go</item>
+        <item quantity="other">Next: %2$s, %1$d more plants to go</item>
+    </plurals>
+    <string name="garden_milestone_all_reached">Every milestone reached</string>
+    <plurals name="garden_milestone_threshold">
+        <item quantity="one">%d plant</item>
+        <item quantity="other">%d plants</item>
+    </plurals>
+    <string name="garden_milestone_reached">Reached</string>
+    <string name="garden_milestone_not_reached">Not reached yet</string>
+    <string name="garden_milestone_row_detail">%1$s · %2$s</string>
+    <string name="garden_milestone_item">%1$s, %2$s, %3$s</string>
+    <string name="garden_milestone_progress_description">Progress to %1$s</string>
+    <string name="garden_empty_first_milestone">First milestone: %1$s, at your first plant.</string>
+    <!-- Plant detail sheet -->
+    <string name="garden_detail_title">%1$s · %2$s</string>
+    <string name="garden_detail_stage_label">Stage</string>
+    <string name="garden_detail_species_label">Species</string>
+    <string name="garden_detail_duration_label">Focus time</string>
+    <string name="garden_detail_date_label">Completed on</string>
+    <string name="garden_detail_date_unknown">Unknown date</string>
+    <string name="garden_detail_number_label">Plant</string>
+    <string name="garden_detail_number">%1$d of %2$d</string>
+    <string name="garden_detail_row">%1$s: %2$s</string>
+    <string name="garden_detail_close">Close</string>
+    <string name="garden_detail_close_description">Close plant details</string>
+    <string name="garden_species_fern">Fern</string>
+    <string name="garden_species_willow">Willow</string>
+    <string name="garden_species_poppy">Poppy</string>
+    <string name="garden_species_cherry">Cherry</string>
 </resources>
