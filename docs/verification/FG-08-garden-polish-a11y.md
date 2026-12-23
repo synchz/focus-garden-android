@@ -61,7 +61,7 @@ Run on the workstation with `JAVA_HOME` set to JDK 17.0.21 and `sdk.dir` set to 
 | Check | Command | Exit code | Result |
 |---|---|---|---|
 | Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
-| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL`; 314 JVM tests in the result files, 0 failures, 0 errors |
+| Unit tests, lint, instrumented test compile | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin` | 0 | `BUILD SUCCESSFUL` |
 | Domain unit tests | `./gradlew --no-daemon :core:domain:test` | 0 | see counts below |
 | Toolkit UI gate | `python3 -I -B <toolkit clone>/scripts/aat.py ui-test --root=<app repo> --input docs/verification/evidence/FG-08/ui-test-request.json --format json` | 1 | T03 passed. T05 failed because every Compose UI test is `not_run` (no emulator). T07 reported passed although its tests are `not_run` and no colors were given; this is a toolkit defect, so T07 is not claimed here. Device level: structural. Result: `docs/verification/evidence/FG-08/ui-test-result.json` |
 
