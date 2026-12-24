@@ -43,6 +43,10 @@ jobs:
       - name: Check architecture boundaries
         run: .github/scripts/check-architecture.sh
 
+      # Runs the demo screenshot script against a fake adb: no emulator needed.
+      - name: Test the demo screenshot script
+        run: .github/scripts/test-capture-demo-screenshots.sh
+
       - name: Test the release APK check
         run: .github/scripts/test-check-release-apk.sh
 
@@ -194,7 +198,11 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # The demo screenshots run first, so they are captured even when a later check fails. A
+          # capture failure is remembered in a marker file and fails the step on the last line.
           script: |
+            rm -f screenshot-capture.failed
+            bash .github/scripts/capture-demo-screenshots.sh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk screenshots || touch screenshot-capture.failed
             bash .github/scripts/launch-smoke.sh app/build/outputs/apk/debug/app-debug.apk launch-evidence
             # Strict: the process must end by a genuine background kill.
             bash .github/scripts/process-death-smoke.sh launch-evidence/process-death
@@ -206,6 +214,36 @@ jobs:
             ./gradlew --continue :app:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
             # Last, so a failure here cannot hide the results above: the minified release build.
             bash .github/scripts/release-launch-smoke.sh release-smoke/app-release-smoke-signed.apk launch-evidence/release
+            if [ -f screenshot-capture.failed ]; then echo "::error::Demo screenshot capture failed, see screenshots/manifest.txt"; exit 1; fi
+
+      - name: Screenshot summary
+        if: always()
+        run: |
+          {
+            echo '### Demo screenshots'
+            echo
+            if [ -f screenshots/manifest.txt ]; then
+              echo '```'
+              cat screenshots/manifest.txt
+              echo '```'
+            else
+              echo 'manifest not found (the capture did not run or did not finish)'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f screenshots/manifest.txt ]; then
+            grep -E 'FAILED|WARNING' screenshots/manifest.txt | while read -r line; do
+              echo "::warning file=screenshots/manifest.txt::$line"
+            done || true
+          fi
+
+      - name: Upload demo screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: focus-garden-screenshots
+          path: screenshots/
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Upload launch evidence
         if: always()
