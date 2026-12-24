@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 App commit: branch `feat/fg-10-adaptive-navigation-form-factors`, based on `beta` at 8a7fd68. Results below are for the FG-10 commit on that base.
-Toolkit commit: `<toolkit clone>` at 6126e977a1af71caa24653e8ae47a6ba87b6224d (CLAUDE.md still records 527d975 as the installed revision; see Known limitations)
+Toolkit commit: `<toolkit clone>` at 6126e977a1af71caa24653e8ae47a6ba87b6224d (CLAUDE.md records 527d975 as the installed revision and names 6126e97 as the clone later stories used; see Known limitations)
 Claude Code version: not recorded (the `claude` CLI was not on the workstation PATH)
 Claude model: claude-opus-5-5
 
@@ -110,11 +110,12 @@ None.
 - Rail labels are one line with an ellipsis, so a long label may be cut at 200% font scale. The accessible name stays whole.
 - In rail mode the Garden grid and History list stop above the bottom system bar (outer `safeDrawingPadding`) instead of scrolling behind it with `contentPadding`. A change to the screens touches the repeated helpers and is left for the `:core:designsystem` step.
 - The start edge test only shows that the start padding is 0. On a phone in portrait the start inset is 0 anyway, so consuming the start side is only exercised in landscape or with a cutout on the start edge.
-- The toolkit clone the skills loaded from (6126e97) is newer than the revision CLAUDE.md records (527d975).
+- The toolkit clone the skills loaded from (6126e97) is newer than the install revision CLAUDE.md records (527d975). This is recorded, not an open question: CLAUDE.md ("Android toolkit assets") and README ("Toolkit revisions") name both revisions and which stories used the 6126e97 clone. The install pin stays at 527d975; moving it is a maintainer step.
 
 ## Verdict
 
 - PASS: architecture checks, unit tests, lint and instrumented test compilation on the workstation.
-- NOT RUN: instrumented tests, the emulator gate and device checks.
+- PASS in CI on the final PR #17 head 7193d47: Android CI run [51471965463](https://github.com/synchz/focus-garden-android/actions/runs/51471965463), jobs `build`, `emulator-launch` and `visual-evidence` passed. The `emulator-launch` log (API 34) shows `:core:data` "Finished 83 tests" and `:app` "Finished 97 tests" (last progress line "(0 skipped) (0 failed)"), and "OK: release launch smoke passed". After the merge, the `beta` push run 51508968095 (1b5d147) ran `AdaptiveNavigationTest` (11 tests, 0 failures).
+- NOT RUN: the emulator gate matrix (API 26, 34, 36) and device checks (no tablet, foldable or desktop window run).
 
 Approved by:

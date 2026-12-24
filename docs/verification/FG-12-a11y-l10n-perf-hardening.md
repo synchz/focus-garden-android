@@ -173,6 +173,6 @@ None. The toolkit clone was not edited. Toolkit friction is logged outside the a
 
 ## Verdict
 
-PASS at level 4 for the host checks above. At `2b94491` CI (run 51474040055) also passed the instrumented tests, the process death smoke and the release (R8) launch smoke on the API 34 emulator. The review follow-up commit has host checks only until CI runs on it. NOT RUN for the emulator gate, visual comparison, performance measurement, TalkBack and the physical device.
+PASS at level 4 for the host checks above. At `2b94491` CI (run 51474040055) also passed the instrumented tests, the process death smoke and the release (R8) launch smoke on the API 34 emulator. The review follow-up commit 6c6ebce then passed Android CI run [51487452892](https://github.com/synchz/focus-garden-android/actions/runs/51487452892): `build`, `emulator-launch` and `visual-evidence` succeeded. NOT RUN for the emulator gate, visual comparison, performance measurement, TalkBack and the physical device.
 
 Approved by: pending maintainer review.

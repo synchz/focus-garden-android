@@ -1,7 +1,7 @@
 # FG-09: Session tags, streaks, History filters, share summary and Room v3
 
 Date: 2026-12-24
-App commit: branch `feat/fg-09-history-tags-streaks-room-v3`, from `beta` at 8a7fd68. The results below are for the commits in this PR.
+App commit: branch `feat/fg-09-history-tags-streaks-room-v3`, from `beta` at 8a7fd68. The results below are for the commits in this PR. The final reviewed head was 063a118. PR #18 was squash-merged into `beta` as a47447f (see "PR #18 heads after f238780 and the final CI result").
 Toolkit commit: plugin loaded from the local clone at `6126e97` (CLAUDE.md still records `527d975`, see "Known limitations")
 Claude Code version: not recorded (the CLI was not on PATH in the session shell)
 Claude model: claude-opus-5-5
@@ -141,15 +141,38 @@ Toolkit used for this round: the plugin `agent-toolkit-for-android` from the loc
 | New and changed instrumented tests | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs them on the push |
 | Visual evidence of the pinned countdown | `visual-evidence` job | not run | Runs in CI on the push; no screenshot of the new line has been reviewed |
 
+## PR #18 heads after f238780 and the final CI result
+
+CI results of the later PR #18 heads, read with `gh run view`. "No run recorded" means no run of that workflow was found for the head (`gh run list --commit`). Every emulator gate run below passed with only its `scope` job: the `emulator-gate` matrix (API 26, 34, 36) was skipped each time, because PR #18 changes no gate file.
+
+| Head | Change | Android CI | Emulator gate |
+|---|---|---|---|
+| 0e42583 | review fixes: remaining time visible at 200% font scale | no run recorded | no run recorded |
+| 232f30b | merge `beta` after FG-13 | [51488000235](https://github.com/synchz/focus-garden-android/actions/runs/51488000235) cancelled (attempt 4; `build` and `emulator-launch` success, `visual-evidence` cancelled) | [51488000237](https://github.com/synchz/focus-garden-android/actions/runs/51488000237) success |
+| 4eff809 | merge `beta` after FG-10 | no run recorded | no run recorded |
+| 8c8cb9a | merge `beta` after FG-11 | [51525506318](https://github.com/synchz/focus-garden-android/actions/runs/51525506318) failure, attempt 2 (`build` and `visual-evidence` success; `emulator-launch` failure: start button not found, launcher ANR dialog) | [51525506276](https://github.com/synchz/focus-garden-android/actions/runs/51525506276) success |
+| 0ef0613 | merge `beta` after FG-12 | [51538172667](https://github.com/synchz/focus-garden-android/actions/runs/51538172667) success | [51538172686](https://github.com/synchz/focus-garden-android/actions/runs/51538172686) success |
+| 5b4d242 | merge `beta` after FG-14 | [51541637169](https://github.com/synchz/focus-garden-android/actions/runs/51541637169) cancelled (`build` and `emulator-launch` success; `visual-evidence` cancelled at its 45 min limit) | [51541637240](https://github.com/synchz/focus-garden-android/actions/runs/51541637240) success |
+| 62fa6be | bounded adb calls in the capture script | [51549828666](https://github.com/synchz/focus-garden-android/actions/runs/51549828666) success | [51549828649](https://github.com/synchz/focus-garden-android/actions/runs/51549828649) success |
+| 4739bfd | `fresh_app` fails when clearing fails (B02) | [51555290801](https://github.com/synchz/focus-garden-android/actions/runs/51555290801) cancelled when superseded (all jobs cancelled) | [51555290672](https://github.com/synchz/focus-garden-android/actions/runs/51555290672) success |
+| af608ce | retry read-only adb calls only; exit 137 test | [51556339760](https://github.com/synchz/focus-garden-android/actions/runs/51556339760) failure, attempt 2 (`build` and `emulator-launch` success; `visual-evidence` failure: `am start -W` timed out) | [51556339751](https://github.com/synchz/focus-garden-android/actions/runs/51556339751) success |
+| 8cb0987 | one more start after a timed out `am start -W` | [51562864186](https://github.com/synchz/focus-garden-android/actions/runs/51562864186) success | [51562864164](https://github.com/synchz/focus-garden-android/actions/runs/51562864164) success |
+| a02dddc | check for an app ANR or crash dialog before restarting (B03) | [51566835697](https://github.com/synchz/focus-garden-android/actions/runs/51566835697) success | [51566835715](https://github.com/synchz/focus-garden-android/actions/runs/51566835715) success |
+| 063a118 | fail closed when the focused window cannot be read (B03 edge case) | [51571410343](https://github.com/synchz/focus-garden-android/actions/runs/51571410343) success | [51571410490](https://github.com/synchz/focus-garden-android/actions/runs/51571410490) success |
+
+Final reviewed head 063a118, Android CI run [51571410343](https://github.com/synchz/focus-garden-android/actions/runs/51571410343) (event `pull_request`): `build`, `emulator-launch` (API 34) and `visual-evidence` all passed. From the `emulator-launch` log: `:core:data:connectedDebugAndroidTest` "Finished 96 tests"; `:app:connectedDebugAndroidTest` last progress line "Tests 143/146 completed. (2 skipped) (0 failed)" and "Finished 148 tests" (Gradle's count includes the 2 skipped `DemoScreenshotTest` cases, as on earlier runs); "OK: release launch smoke passed". The JUnit XML of the `focus-garden-emulator-launch` artifact agrees: `:app` 146 test cases, 0 failures, 0 errors, 2 skipped (`DemoScreenshotTest`, which runs only with `fgScreenshots=true`); `:core:data` 96, 0 failures, 0 errors, 0 skipped. The tests added for the review fixes are among them: `FocusScreenLayoutTest` 35 cases and `ShareSummaryIntentTest` 2, all passed; `MigrationTest` 10 passed in `:core:data`. Emulator gate run [51571410490](https://github.com/synchz/focus-garden-android/actions/runs/51571410490): `scope` passed, matrix skipped.
+
+PR #18 was squash-merged into `beta` as a47447f. The `beta` push run [51576487756](https://github.com/synchz/focus-garden-android/actions/runs/51576487756) on a47447f passed `build` and `emulator-launch` (`:core:data` "Finished 96 tests", `:app` "Finished 148 tests" with 2 skipped and 0 failed in the last progress line, release launch smoke passed); `visual-evidence` is skipped on push events.
+
 ## Known limitations
 
-- The instrumented tests, including the 2 to 3 migration tests, ran in CI on head f238780 (run 51478811702, API 34: `:core:data` 94 and `:app` 105, 0 failed). The tests added for the PR #18 review fixes have not run yet. The emulator gate matrix (API 26, 34, 36) was skipped for this PR.
+- The instrumented tests, including the 2 to 3 migration tests, ran in CI on head f238780 (run 51478811702, API 34: `:core:data` 94 and `:app` 105, 0 failed). The tests added for the PR #18 review fixes ran on the final reviewed head 063a118 (Android CI run [51571410343](https://github.com/synchz/focus-garden-android/actions/runs/51571410343), API 34: `:core:data` 96 and `:app` 146 with 2 skipped, 0 failed; see above). The emulator gate matrix (API 26, 34, 36) was skipped for this PR: its runs, up to [51571410490](https://github.com/synchz/focus-garden-android/actions/runs/51571410490) on 063a118, passed the `scope` job only.
 - Not visually reviewed: the chip rows at 200% font scale and in landscape are covered by Compose tests (reachable, at least 48 dp), not by screenshots.
-- The share sheet itself (system UI) is not tested; the tests check the Share button reports a tap, the ViewModel builds the right summary and the chooser intent carries it (`ShareSummaryIntentTest`, not yet run). No physical device and no TalkBack run.
+- The share sheet itself (system UI) is not tested; the tests check the Share button reports a tap, the ViewModel builds the right summary and the chooser intent carries it (`ShareSummaryIntentTest`, 2 tests, passed in CI run 51571410343 on 063a118). No physical device and no TalkBack run.
 - An active row with an unknown tag code is rewritten with code 1 (General) on its next change; completed rows are never rewritten.
-- The workstation's toolkit clone is at `6126e97`, not the `527d975` recorded in CLAUDE.md. Toolkit defects found are logged outside this repository.
+- The workstation's toolkit clone is at `6126e97`, not the `527d975` install recorded in CLAUDE.md. CLAUDE.md and README now name both revisions and the stories that used `6126e97`; the install pin was not moved. Toolkit defects found are logged outside this repository.
 
 ## Verdict
 
-PASS at level 4 for the build, unit tests, lint and architecture check. Instrumented tests and the release launch smoke passed in CI on API 34 for head f238780; the tests added after it are NOT RUN until CI runs them. NOT RUN for the emulator gate matrix and device checks.
+PASS at level 4 for the build, unit tests, lint and architecture check. Instrumented tests and the release launch smoke passed in CI on API 34 for head f238780, and again for the final reviewed head 063a118, which includes the tests added for the review fixes: Android CI run [51571410343](https://github.com/synchz/focus-garden-android/actions/runs/51571410343) (`build`, `emulator-launch` and `visual-evidence` passed; `:core:data` 96 and `:app` 146 instrumented tests, 2 skipped, 0 failed) and emulator gate run [51571410490](https://github.com/synchz/focus-garden-android/actions/runs/51571410490) (`scope` passed, matrix skipped). PR #18 was squash-merged into `beta` as a47447f. NOT RUN for the emulator gate matrix and device checks.
 Approved by: (maintainer)
