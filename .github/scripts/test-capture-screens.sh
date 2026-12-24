@@ -3,9 +3,10 @@
 #
 # Puts a fake adb and a no-op sleep first on PATH and runs the script once per scenario with short
 # adb limits (CAPTURE_ADB_TIMEOUT, CAPTURE_ADB_KILL_AFTER). It checks that a normal run gives ok
-# results, and that a pm clear or an am start -W that times out, a failing force-stop or an am start -W
-# that reports an error make every configuration FAILED and every recording a WARNING, naming the failed
-# command, and never ok. It also checks that only read-only calls (the adb_read_only allowlist) are
+# results, and that a pm clear that times out, an am start -W that times out twice, a failing force-stop
+# or an am start -W that reports an error make every configuration FAILED and every recording a WARNING,
+# naming the failed command, and never ok. An am start -W that times out once is started once more by
+# fresh_app (not by the wrapper) and the run is ok. It also checks that only read-only calls (the adb_read_only allowlist) are
 # retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
 # which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
@@ -52,8 +53,10 @@ REAL_SLEEP="$REAL_SLEEP"
 EOF
 cat >> "$WORK/bin/adb" <<'EOF'
 # Fake adb. FAKE_MODE: ok, pm-clear-hang (every pm clear hangs past the limit), am-start-hang (every
-# am start -W hangs), force-stop-fail (am force-stop exits 1), am-start-error (am start -W exits 0 but
-# prints an error), getprop-hang (the read-only getprop hangs: it must be retried once). A mode ending
+# am start -W hangs), am-start-hang-once (only the first am start -W of the run hangs), am-start-status-timeout
+# (every am start -W exits 0 but prints "Status: timeout"), force-stop-fail (am force-stop exits 1),
+# am-start-error (am start -W exits 0 but prints an error), getprop-hang (the read-only getprop hangs: it
+# must be retried once). A mode ending
 # in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
 # SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
 # $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
@@ -111,6 +114,14 @@ case "$1 ${2:-}" in
   "am start")
     if [ "$3" = -W ]; then
       [ "$FAKE_MODE" = am-start-hang ] && hang
+      if [ "$FAKE_MODE" = am-start-hang-once ] && [ ! -e "$st/am-start-hung" ]; then
+        touch "$st/am-start-hung"; hang
+      fi
+      if [ "$FAKE_MODE" = am-start-status-timeout ]; then
+        echo "Starting: Intent { cmp=org.synchz.focusgarden/.MainActivity }"
+        echo "Status: timeout"
+        exit 0
+      fi
       if [ "$FAKE_MODE" = am-start-error ]; then
         echo "Starting: Intent { cmp=org.synchz.focusgarden/.MainActivity }"
         echo "Error type 3"
@@ -221,17 +232,56 @@ else
   fail getprop-hang "getprop was not retried"
 fi
 
-# B02: an am start -W that times out fails fresh_app like pm clear and force-stop do, it is not retried
-# (am start changes state), and the failed command is named in the diagnostics file.
-check_fresh_fail am-start-hang "am start -W failed (exit 124)"
-if grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
-  fail am-start-hang "am start -W was retried after a timeout"
-elif ! grep -qE 'NOTE: adb shell am start -W .* \(attempt 1, exit 124\)' "$LOGFILE"; then
-  fail am-start-hang "no timeout NOTE for am start -W"
-elif ! grep -qF "== failure reason: am start -W failed (exit 124)" "$OUTDIR/fake-diag-light-fresh.txt"; then
-  fail am-start-hang "diagnostics do not name the failed am start -W"
+# am_start_retry_checks <mode> <exit>: a timed out am start -W is started exactly once more by fresh_app,
+# after a force-stop, never by the wrapper (each call logs only an attempt 1 NOTE).
+am_start_retry_checks() {
+  local mode="$1" code="$2" starts clears
+  if grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
+    fail "$mode" "the wrapper retried am start -W after a timeout"; return
+  fi
+  if ! grep -qE "NOTE: adb shell am start -W .* \(attempt 1, exit $code\)" "$LOGFILE"; then
+    fail "$mode" "no exit $code timeout NOTE for am start -W"; return
+  fi
+  if ! grep -qF "NOTE: am start -W timed out" "$LOGFILE"; then
+    fail "$mode" "fresh_app logged no NOTE before the second start"; return
+  fi
+  # One pm clear before install, then one per fresh_app; each fresh_app starts the activity twice.
+  starts="$(grep -c '^shell am start -W' "$WORK/calls")"
+  clears="$(grep -c '^shell pm clear' "$WORK/calls")"
+  if [ "$starts" -ne $(( 2 * (clears - 1) )) ]; then
+    fail "$mode" "$starts am start -W calls for $((clears - 1)) fresh_app runs, expected exactly two each"; return
+  fi
+  # The second start follows a force-stop.
+  if ! awk '/^shell am start -W/ { if (prev_start) bad = 1; prev_start = 1; next }
+            /^shell am force-stop/ { prev_start = 0 } END { exit bad }' "$WORK/calls"; then
+    fail "$mode" "the second am start -W did not follow a force-stop"; return
+  fi
+  if ! grep -qF "== failure reason: am start -W failed twice" "$OUTDIR/fake-diag-light-fresh.txt"; then
+    fail "$mode" "diagnostics do not name the twice failed am start -W"; return
+  fi
+  echo "ok: $mode: am start -W timed out twice (exit $code), started once more by fresh_app only, named in the diagnostics"
+}
+
+# A lost launch: the first am start -W times out, fresh_app starts it once more and the run is ok.
+check_ok am-start-hang-once
+if [ "$(grep -c '^shell am start -W' "$WORK/calls")" -ne $(( $(grep -c '^shell pm clear' "$WORK/calls") )) ] \
+  || ! grep -qF "NOTE: am start -W timed out (exit 124)" "$LOGFILE" \
+  || grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
+  fail am-start-hang-once "expected one timed out start, one extra start by fresh_app and no wrapper retry"
 else
-  echo "ok: am-start-hang: am start -W timed out, was not retried and is named in the diagnostics"
+  echo "ok: am-start-hang-once: the timed out start was started once more by fresh_app and the run is ok"
+fi
+
+# B02: an am start -W that times out twice fails fresh_app closed, naming the command and "twice".
+check_fresh_fail am-start-hang "am start -W failed twice (exit 124)"
+am_start_retry_checks am-start-hang 124
+
+# "Status: timeout" in the output counts as a timeout: one more start, then fail closed.
+check_fresh_fail am-start-status-timeout "am start -W failed twice (reported: Status: timeout"
+if ! grep -qF "NOTE: am start -W timed out (reported: Status: timeout" "$LOGFILE"; then
+  fail am-start-status-timeout "no NOTE for the reported timeout"
+else
+  echo "ok: am-start-status-timeout: a reported timeout was started once more, then failed closed"
 fi
 
 # Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts
@@ -262,14 +312,8 @@ elif ! grep -qE 'NOTE: adb shell pm clear .* \(attempt 1, exit 137\)' "$LOGFILE"
 else
   echo "ok: pm-clear-hang-ignore-term: pm clear killed with 137, not retried, configurations FAILED"
 fi
-check_fresh_fail am-start-hang-ignore-term "am start -W failed (exit 124)"
-if grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
-  fail am-start-hang-ignore-term "am start -W was retried after exit 137"
-elif ! grep -qE 'NOTE: adb shell am start -W .* \(attempt 1, exit 137\)' "$LOGFILE"; then
-  fail am-start-hang-ignore-term "no exit 137 NOTE for am start -W"
-else
-  echo "ok: am-start-hang-ignore-term: am start -W killed with 137, not retried, configurations FAILED"
-fi
+check_fresh_fail am-start-hang-ignore-term "am start -W failed twice (exit 124)"
+am_start_retry_checks am-start-hang-ignore-term 137
 
 # N04: only the read-only allowlist in the wrapper is retried; every state changing or unlisted call is not.
 if bash -c '

@@ -90,7 +90,8 @@ log() { echo "$*" | tee -a "$LOG"; }
 # "input keyevent", "input text", "am force-stop", "am start", "pm clear", "settings put", "wm" or
 # "cmd window" user-rotation, "cmd uimode night yes|no", "install", "rm", "screenrecord", "pkill") may
 # still have run on the device after it timed out, so a retry could tap twice, start the activity again
-# or clear the app again behind the caller's back. Its first timeout returns 124 at once.
+# or clear the app again behind the caller's back. Its first timeout returns 124 at once. (fresh_app
+# itself starts a timed out "am start -W" once more after a force-stop; see there.)
 # CAPTURE_ADB_TIMEOUT and CAPTURE_ADB_KILL_AFTER override the per call limit and the kill grace period
 # (seconds; defaults 60 and 10), so the self test (test-capture-screens.sh) can run with short limits.
 # ADB_RETRIES=0 turns the retry off for read-only calls too (cleanup, the screenrecord call).
@@ -521,7 +522,8 @@ screenshot() {
 # Returns 1 when the app is in an ANR or crash dialog of its own or cannot be brought to the foreground.
 # Returns the exit code of the failing command (124 for a timeout, also when the call had to be killed
 # with exit 137) when force-stop, pm clear or the activity start (am start -W) fails, and sets FRESH_FAIL
-# to which command failed. Callers use "if ! fresh_app",
+# to which command failed. A timed out am start -W is started once more (see below), so it fails only
+# when it fails twice. Callers use "if ! fresh_app",
 # which turns set -e off inside the function, so every step checks its result explicitly: otherwise a
 # successful am start would hide a pm clear that timed out, and the evidence would look valid for an
 # app whose data was not cleared. pm clear and am start -W can exit 0 while printing a failure
@@ -548,18 +550,53 @@ fresh_app() {
     log "ERROR: $FRESH_FAIL"
     return 1
   fi
-  out="$(adb shell am start -W -n "$ACTIVITY" 2>&1)" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    FRESH_FAIL="am start -W failed (exit $rc)"
-    log "ERROR: $FRESH_FAIL"
-    return "$rc"
-  fi
-  if echo "$out" | grep -qiE 'error|exception|status: *timeout'; then
-    FRESH_FAIL="am start -W reported a failure ($(echo "$out" | tr -d '\r' | grep -iE 'error|exception|status' | tr '\n' ' ' | head -c 120))"
-    log "ERROR: $FRESH_FAIL"
-    return 1
-  fi
-  return 0
+  # The activity start gets exactly one more attempt, here and not in the adb wrapper (which never retries
+  # a state changing call), and only after a timeout: the wrapper returned 124 (also for a call killed
+  # with 137), or am start -W printed "Status: timeout". On the CI emulator the start is sometimes
+  # accepted and the process started, then killed with "remove task" and "failed to attach", and
+  # am start -W waits until the limit. Before the second start the app is force-stopped, so a half
+  # started process cannot linger and the second start begins from a stopped app. The data is not
+  # cleared again: the lost start ran on the data pm clear just cleared, and a second pm clear would be
+  # one more state changing call that can itself time out. Any other failure (an error exit, or output
+  # with "Error" or "Exception") fails at once, and a second failure of any kind fails closed with
+  # "failed twice" in FRESH_FAIL.
+  local attempt=1 why first timed_out
+  while :; do
+    rc=0
+    out="$(adb shell am start -W -n "$ACTIVITY" 2>&1)" || rc=$?
+    why="" timed_out=0
+    if [ "$rc" -ne 0 ]; then
+      why="exit $rc"
+      first="am start -W failed ($why)"
+      [ "$rc" -eq 124 ] && timed_out=1
+    elif echo "$out" | grep -qiE 'error|exception|status: *timeout'; then
+      rc=1
+      why="$(echo "$out" | tr -d '\r' | grep -iE 'error|exception|status' | tr '\n' ' ' | head -c 120)"
+      first="am start -W reported a failure ($why)"
+      why="reported: $why"
+      if ! echo "$out" | grep -qiE 'error|exception'; then timed_out=1; fi
+    fi
+    [ -z "$why" ] && return 0
+    if [ "$attempt" -ge 2 ]; then
+      FRESH_FAIL="am start -W failed twice ($why)"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    if [ "$timed_out" -eq 0 ]; then
+      FRESH_FAIL="$first"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    log "NOTE: am start -W timed out ($why); force-stopping the app and starting it once more"
+    rc=0
+    adb shell am force-stop "$PACKAGE" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      FRESH_FAIL="am force-stop after a timed out am start -W failed (exit $rc)"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    attempt=2
+  done
 }
 
 # Cancels a running session through the dialog. Best effort; the next configuration clears data anyway.
