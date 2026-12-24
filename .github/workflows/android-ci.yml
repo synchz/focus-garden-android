@@ -47,6 +47,11 @@ jobs:
       - name: Test the demo screenshot script
         run: .github/scripts/test-capture-demo-screenshots.sh
 
+      # Runs the visual evidence capture against a fake adb: a failed force-stop, pm clear or start
+      # must fail the configuration, and taps and pm clear must not be retried after a timeout.
+      - name: Test the visual evidence capture script
+        run: .github/scripts/test-capture-screens.sh
+
       - name: Test the release APK check
         run: .github/scripts/test-check-release-apk.sh
 
