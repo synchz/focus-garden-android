@@ -19,8 +19,10 @@
 #
 # Bounded: every adb call has a timeout (INSTRUMENT_TIMEOUT for one test run, 300 s by default) and
 # the whole script stops at DEADLINE seconds (720 by default). A run that fails or times out is
-# followed by am force-stop, so it cannot overlap the next one. The device folder is checked to be
-# gone before each run and a run whose tests were skipped fails, so stale files are never pulled.
+# followed by am force-stop, so it cannot overlap the next one. Before each run the device folder is
+# deleted and the device must answer exactly ABSENT to an existence check; a failed delete, a failed
+# or empty check, or PRESENT fails the run, so stale files are never pulled. A run whose output shows
+# a skipped or ignored test fails too.
 #
 # Exit status is non-zero when an install or a test run fails, when a light and dark pair is
 # identical (the theme was not applied), or when a PNG is missing, is not a
@@ -105,19 +107,40 @@ png_size() {
   echo "${w}x${h}"
 }
 
+# Prints the first line of instrumentation output (stdin) that shows a skipped or ignored test and
+# returns 0, or returns 1 when there is none. Markers: raw status codes -3 (ignored) and -4
+# (assumption failure), Assume or AssumptionViolatedException text, and "skipped" or "ignored" with a
+# count other than 0 (for example "OK (2 tests, 1 skipped)"; "0 skipped" and "Ignored: 0" do not count).
+skip_marker() {
+  sed -E -e 's/(^|[^0-9])0 (skipped|ignored)//Ig' -e 's/(skipped|ignored):? *0([^0-9]|$)//Ig' |
+    grep -m1 -iE '^INSTRUMENTATION_STATUS_CODE: *-(3|4)$|assum|skipped|ignored'
+}
+
 # One test run into <dir>. Returns non-zero when the run or a pull fails.
 run_capture() {
   local dir="$1" label="$2" output
   mkdir -p "$dir"
-  # Stale files from an earlier run must never be pulled: the folder has to be gone.
-  adb_t 30 shell rm -rf "$DEVICE_DIR" || true
-  if [ -n "$(adb_t 30 shell ls -d "$DEVICE_DIR" 2>/dev/null | tr -d '\r')" ]; then
-    log "FAILED: $label could not delete $DEVICE_DIR before the run"
+  # Stale files from an earlier run must never be pulled: the folder has to be gone. Fail closed:
+  # a failed or timed-out rm, a failed probe, or any answer other than exactly ABSENT stops the run.
+  if ! adb_t 30 shell rm -rf "$DEVICE_DIR"; then
+    log "FAILED: $label could not delete $DEVICE_DIR before the run (rm failed or timed out)"
+    return 1
+  fi
+  local probe
+  # One argument, so the device shell evaluates the test; DEVICE_DIR has no quote or space.
+  if ! probe="$(adb_t 30 shell "if [ -e '$DEVICE_DIR' ]; then echo PRESENT; else echo ABSENT; fi")"; then
+    log "FAILED: $label could not check that $DEVICE_DIR is gone (adb failed or timed out)"
+    return 1
+  fi
+  probe="$(tr -d '\r' <<<"$probe" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | sed '/^$/d')"
+  if [ "$probe" != "ABSENT" ]; then
+    log "FAILED: $label could not delete $DEVICE_DIR before the run (check answered '${probe:-<empty>}', not ABSENT)"
     return 1
   fi
   adb_t 30 logcat -c || true
+  # -r (raw) prints a status block per test, so a skipped or ignored test is visible.
   set +e
-  output="$(adb_t "$INSTRUMENT_TIMEOUT" shell am instrument -w \
+  output="$(adb_t "$INSTRUMENT_TIMEOUT" shell am instrument -w -r \
     -e class "$TEST_CLASS" -e fgScreenshots true "$RUNNER" 2>&1 | tr -d '\r')"
   local status=$?
   set -e
@@ -130,10 +153,11 @@ run_capture() {
     diagnose "$label"
     return 1
   fi
-  # A skipped test also prints OK. Best effort only: the plain output may not name the skip. The
-  # empty folder check above is what keeps stale files out (a skipped run then has nothing to pull).
-  if grep -qi 'assumption' <<<"$output"; then
-    log "FAILED: $label tests were skipped (fgScreenshots not received), see instrumentation-$label.txt"
+  # A skipped test also prints OK. The absent-folder check above already keeps stale files out (a
+  # skipped run has nothing to pull); this names the cause.
+  local marker
+  if marker="$(skip_marker <<<"$output")"; then
+    log "FAILED: $label tests were skipped or ignored (fgScreenshots not received?): '$marker', see instrumentation-$label.txt"
     return 1
   fi
   local name
