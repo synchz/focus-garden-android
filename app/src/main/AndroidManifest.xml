@@ -6,6 +6,12 @@
         cloud backup and device transfer (res/xml/data_extraction_rules.xml, res/xml/backup_rules.xml).
     -->
 
+    <!--
+        Optional completion notification (FG-11). Asked for at runtime on Android 13 and later only
+        when the user turns the notification on. If it is denied the app falls back to in-app feedback.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".FocusGardenApplication"
         android:allowBackup="false"
@@ -24,6 +30,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The deadline wake-up for the completion notification. Reached only through the app's
+             own immutable PendingIntent. -->
+        <receiver
+            android:name=".notification.CompletionAlarmReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
