@@ -101,7 +101,7 @@ Failing tests and causes:
 
 No test was changed or removed. The other `testTag` after `semantics(mergeDescendants = true)` cases (the unreadable-sessions notice in Garden, and two in History that FG-08 did not touch) use a plain merge with no merging child, and their tests passed in that run. They are left as they are.
 
-CI results for the head with this fix: not seen when this record was written. The fix is verified locally only by compilation, unit tests and lint (below), not on an emulator.
+CI results for the head with this fix: when this record was first written, the fix had been verified locally only by compilation, unit tests and lint (below), not on an emulator. CI later ran it on head 9937a88 (run 51438319995, next section), where the tag and spinner fixes worked.
 
 Local checks on the fix, run on the workstation with JDK 17.0.21:
 
@@ -121,7 +121,7 @@ The one failure:
 
 Fix: the assertion now passes `substring = true`. The match stays case sensitive, so a row that reads "Not reached yet" (lower case "reached") would still fail it. The production semantics of `MilestoneRow` are unchanged. The other FG-08 instrumented assertions were checked for the same pitfall: the other milestone rows and the detail rows use `assertContentDescriptionEquals` with the full sentence, the multi-sentence Error and unreadable-notice texts already pass `substring = true`, and the remaining `assertTextContains` calls without it match a whole text value and passed in run 51438319995. None needed a change.
 
-CI results for the head with this fix: not seen when this record was written.
+CI results for the head with this fix: Android CI run 51444926095 on the final PR head d7d0961 succeeded, with jobs `build`, `emulator-launch` and `visual-evidence` all passing. In `emulator-launch` (job 158988217294, API 34), `:app:connectedDebugAndroidTest` finished 86 tests and `:core:data:connectedDebugAndroidTest` finished 83 tests. The JUnit result files in the `focus-garden-emulator-launch` artifact show 0 failures, 0 errors and 0 skipped for both. The release launch smoke printed `OK: release launch smoke passed`.
 
 Local checks on this fix, run on the workstation with JDK 17.0.21:
 
@@ -170,12 +170,12 @@ Local checks on this fix, run on the workstation with JDK 17.0.21:
 
 ## Known limitations
 
-- The Compose UI tests first ran in CI on a5defd7 and 9 failed (see "CI on head a5defd7 and the fix"). On 9937a88 (run 51438319995) 85 of 86 passed; the one failure was a test assertion defect, fixed after that run (see "CI on head 9937a88 and the remaining failure"). The run on the head with that fix has not been seen.
+- The Compose UI tests first ran in CI on a5defd7 and 9 failed (see "CI on head a5defd7 and the fix"). On 9937a88 (run 51438319995) 85 of 86 passed; the one failure was a test assertion defect, fixed after that run (see "CI on head 9937a88 and the remaining failure"). On the head with that fix, d7d0961 (run 51444926095, API 34), all 86 `:app` and 83 `:core:data` instrumented tests passed.
 - The expected strings assume an English device locale, as the existing Garden tests already do.
 - With motion on, the sheet slides as the system animator scale allows. Only the reduced-motion path (`Dialog`) is known to have no slide.
 - Toolkit drift: CLAUDE.md recorded only revision 527d975 under the plugin name `android-agent-toolkit`, but the session loaded `agent-toolkit-for-android` from a clone at 6126e97. This was logged as a toolkit defect outside the repo. CLAUDE.md now also records the 6126e97 clone used for FG-08.
 
 ## Verdict
 
-PASS for levels 1 to 4 (build, unit tests, lint, architecture). Instrumented tests: FAILED on a5defd7 (9 of 86, run 51433537625); FAILED on 9937a88 (1 of 86, run 51438319995, a test assertion defect); not seen on the head with the assertion fix. NOT RUN for a physical device and TalkBack.
+PASS for levels 1 to 4 (build, unit tests, lint, architecture). Instrumented tests: FAILED on a5defd7 (9 of 86, run 51433537625); FAILED on 9937a88 (1 of 86, run 51438319995, a test assertion defect); PASSED on d7d0961 with the assertion fix (86 of 86 `:app` and 83 of 83 `:core:data`, run 51444926095, API 34 emulator). NOT RUN for a physical device and TalkBack.
 Approved by: pending maintainer review.
