@@ -9,7 +9,11 @@
 # fresh_app (not by the wrapper) and the run is ok. An am start -W that times out while the app's own ANR
 # dialog is in focus is an app fault: FAILED with no recovery force-stop and no second start (B03),
 # while another package's ANR dialog after the timeout is dismissed and the recovery still runs. A
-# recovery force-stop that fails stops fresh_app before a second start (N05). It also checks that only read-only calls (the adb_read_only allowlist) are
+# recovery force-stop that fails stops fresh_app before a second start (N05). A focused window that
+# cannot be read after the timed out start (dumpsys window fails, hangs past its retry, or prints no
+# mCurrentFocus line) is an infrastructure verification failure: FAILED with no recovery force-stop
+# and no second start, diagnostics kept (B03); a dumpsys that hangs once and succeeds on its read-only
+# retry still lets the recovery run. It also checks that only read-only calls (the adb_read_only allowlist) are
 # retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
 # which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
@@ -62,7 +66,11 @@ cat >> "$WORK/bin/adb" <<'EOF'
 # must be retried once), am-start-hang-app-anr (every am start -W hangs and leaves the app's own ANR dialog
 # in focus until the app is force-stopped), am-start-hang-once-sysui-anr (the first am start -W hangs and
 # leaves a System UI ANR dialog in focus until System UI is force-stopped), recovery-force-stop-fail
-# (every am start -W hangs, and the force-stop right after a timed out start exits 1). A mode ending
+# (every am start -W hangs, and the force-stop right after a timed out start exits 1),
+# am-start-hang-dumpsys-fail, am-start-hang-dumpsys-hang and am-start-hang-dumpsys-empty (every
+# am start -W hangs, and dumpsys window then exits 1, hangs on every attempt, or exits 0 with no
+# mCurrentFocus line, until the app is force-stopped), am-start-hang-once-dumpsys-hang-once (the first
+# am start -W hangs and the next dumpsys window hangs once, so its read-only retry succeeds). A mode ending
 # in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
 # SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
 # $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
@@ -107,6 +115,14 @@ case "$1 ${2:-}" in
     exit 0 ;;
   "wm size") echo "Physical size: 1080x1920"; exit 0 ;;
   "dumpsys window")
+    if [ -e "$st/dumpsys-broken" ]; then
+      case "$FAKE_MODE" in
+        am-start-hang-dumpsys-fail) echo "Error: dumpsys window failed" >&2; exit 1 ;;
+        am-start-hang-dumpsys-hang) hang ;;
+        am-start-hang-dumpsys-empty) echo "  mFocusedApp=null"; exit 0 ;;
+      esac
+    fi
+    if [ -e "$st/dumpsys-hang-once" ]; then rm -f "$st/dumpsys-hang-once"; hang; fi
     if [ -e "$st/anr-app" ]; then
       echo "  mCurrentFocus=Window{9 u0 Application Not Responding: org.synchz.focusgarden}"
     elif [ -e "$st/anr-sysui" ]; then
@@ -124,7 +140,7 @@ case "$1 ${2:-}" in
       echo "Exception occurred while executing 'force-stop'" >&2; exit 1
     fi
     # Force-stopping a package removes its ANR dialog.
-    [ "$3" = org.synchz.focusgarden ] && rm -f "$st/anr-app"
+    [ "$3" = org.synchz.focusgarden ] && rm -f "$st/anr-app" "$st/dumpsys-broken"
     [ "$3" = com.android.systemui ] && rm -f "$st/anr-sysui"
     exit 0 ;;
   "pm clear")
@@ -135,6 +151,10 @@ case "$1 ${2:-}" in
       [ "$FAKE_MODE" = am-start-hang ] && hang
       [ "$FAKE_MODE" = am-start-hang-app-anr ] && { touch "$st/anr-app"; hang; }
       [ "$FAKE_MODE" = recovery-force-stop-fail ] && { touch "$st/start-timed-out"; hang; }
+      case "$FAKE_MODE" in am-start-hang-dumpsys-*) touch "$st/dumpsys-broken"; hang ;; esac
+      if [ "$FAKE_MODE" = am-start-hang-once-dumpsys-hang-once ] && [ ! -e "$st/am-start-hung" ]; then
+        touch "$st/am-start-hung" "$st/dumpsys-hang-once"; hang
+      fi
       if [ "$FAKE_MODE" = am-start-hang-once-sysui-anr ] && [ ! -e "$st/am-start-hung" ]; then
         touch "$st/am-start-hung" "$st/anr-sysui"; hang
       fi
@@ -370,6 +390,65 @@ elif ! awk '/^shell am start -W/ { if (prev) bad = 1; prev = 1; next } /^shell p
   fail recovery-force-stop-fail "two am start -W calls without a pm clear between them"
 else
   echo "ok: recovery-force-stop-fail: the failed recovery force-stop is named and no second start ran"
+fi
+
+# B03, unreadable focus: the first am start -W times out and the focused window cannot be read
+# (dumpsys window exits 1, hangs on both attempts, or prints no mCurrentFocus line). That is an
+# infrastructure verification failure: every configuration FAILED and every recording a WARNING with
+# the reason, no recovery force-stop of the app and no second am start -W, diagnostics kept and naming
+# the reason.
+unreadable_checks() {
+  local mode="$1" cause="$2" reason bad="" starts clears f
+  reason="focused window unreadable after the timed out am start -W ($cause); app fault could not be ruled out"
+  check_fresh_fail "$mode" "$reason"
+  starts="$(grep -c '^shell am start -W' "$WORK/calls")"
+  clears="$(grep -c '^shell pm clear' "$WORK/calls")"
+  if [ "$starts" -ne $((clears - 1)) ]; then
+    bad="$starts am start -W calls for $((clears - 1)) fresh_app runs, expected one each (no second start)"
+  elif grep -qF "force-stopping the app and starting it once more" "$LOGFILE"; then
+    bad="fresh_app logged the recovery after an unreadable focus"
+  elif ! grep -qF "ERROR: $reason; not force-stopping and not starting again" "$LOGFILE"; then
+    bad="no ERROR naming the unreadable focus"
+  elif ! awk '/^shell am start -W/ { after = 1; diag = 0; next }
+              after && /^logcat -d/ { diag = 1; next }
+              after && /^shell am force-stop org.synchz.focusgarden/ { if (!diag) bad = 1; after = 0 }
+              END { exit bad }' "$WORK/calls"; then
+    bad="the app was force-stopped after the timed out start before diagnostics were collected"
+  fi
+  for f in light-focus-unreadable dark-focus-unreadable font2-focus-unreadable \
+           font2-landscape-focus-unreadable record-animated-focus-unreadable record-reduced-motion-focus-unreadable; do
+    [ -n "$bad" ] && break
+    if [ ! -f "$OUTDIR/fake-diag-$f.txt" ] || ! grep -qF "== failure reason: $reason" "$OUTDIR/fake-diag-$f.txt"; then
+      bad="diagnostics fake-diag-$f.txt missing or not naming the reason"
+    elif ! grep -qF "diag: fake-diag-$f.txt" "$MANIFEST"; then
+      bad="the manifest does not name fake-diag-$f.txt"
+    fi
+  done
+  if [ -n "$bad" ]; then
+    fail "$mode" "$bad"
+  else
+    echo "ok: $mode: unreadable focus after a timed out start failed closed with no recovery force-stop or second start, diagnostics kept"
+  fi
+}
+unreadable_checks am-start-hang-dumpsys-fail "dumpsys window exit 1"
+unreadable_checks am-start-hang-dumpsys-hang "dumpsys window exit 124"
+if [ "$(grep -cE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2, exit 124\)' "$LOGFILE")" -lt 1 ]; then
+  fail am-start-hang-dumpsys-hang "dumpsys window was not retried once before the read counted as unavailable"
+else
+  echo "ok: am-start-hang-dumpsys-hang: dumpsys window was retried once before the read counted as unavailable"
+fi
+unreadable_checks am-start-hang-dumpsys-empty "dumpsys window exit 0 with no mCurrentFocus line"
+
+# The other side: dumpsys window times out once after the timed out start, its read-only retry reads
+# a normal focus, so the recovery runs and the run is ok.
+check_ok am-start-hang-once-dumpsys-hang-once
+if ! grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 1, exit 124\)' "$LOGFILE" \
+  || grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2' "$LOGFILE"; then
+  fail am-start-hang-once-dumpsys-hang-once "expected one dumpsys window timeout and a successful retry"
+elif ! grep -qF "NOTE: am start -W timed out (exit 124); force-stopping the app and starting it once more" "$LOGFILE"; then
+  fail am-start-hang-once-dumpsys-hang-once "the recovery did not run after the retried read"
+else
+  echo "ok: am-start-hang-once-dumpsys-hang-once: the retried focus read succeeded and the recovery ran"
 fi
 
 # Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts
