@@ -47,7 +47,11 @@ Approved by:
 
 ## Records
 
+The project has six modules (`:app`, `:feature:focus`, `:feature:garden`, `:feature:history`, `:core:domain`, `:core:data`). Each record describes the tree of its own PR, so an older record can name fewer modules. Records of open pull requests are added to this list when they merge into `beta`.
+
 - [FG-00: Project bootstrap](FG-00-project-bootstrap.md)
+- [FG-01: Architecture scaffold](FG-01-architecture-scaffold.md)
+- [FG-02: Focus timer engine](FG-02-focus-timer-engine.md)
 - [FG-03: Room persistence and process death recovery](FG-03-room-persistence.md)
 - [FG-04: Focus screen polish](FG-04-focus-polish.md)
 - [FG-05: Garden screen and Garden and History rules](FG-05-garden-and-history-rules.md)
@@ -58,6 +62,7 @@ Approved by:
 - [FG-11: Completion feedback preferences and local completion notification](FG-11-notifications-preferences.md)
 - [FG-12: Accessibility, localization and Compose drawing hardening](FG-12-a11y-l10n-perf-hardening.md)
 - [FG-13: CI emulator demo screenshots](FG-13-ci-emulator-screenshots.md)
+- [FG-14: README, documentation and CI screenshot showcase](FG-14-readme-docs-showcase.md)
 - [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
 - [Phone checklist before main](real-device-check.md)
 - [Physical device check (2026-12-07)](physical-device-check-2026-12-07.md)

@@ -224,6 +224,16 @@ class GardenScreenTest {
 
         composeRule.onNodeWithTag(GardenTestTags.LIFETIME_COUNT).assertTextContains("3 plants grown")
         composeRule.onNodeWithTag(GardenTestTags.SUMMARY).assertIsDisplayed()
+        // Three sessions of 15, 25 and 50 minutes: one sprout, one sapling and one mature tree,
+        // joined by a comma and a space (the separator resource keeps its trailing space).
+        val summary = composeRule.onNodeWithTag(GardenTestTags.SUMMARY).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString("") { it.text }
+        assertEquals(
+            setOf("1 sprout", "1 sapling", "1 mature tree"),
+            summary.removePrefix("In view: ").split(", ").toSet(),
+        )
+        assertTrue("summary starts with its label: $summary", summary.startsWith("In view: "))
+        assertTrue("no comma without a space: $summary", !Regex(",\\S").containsMatchIn(summary))
         (1L..3L).forEach { composeRule.onNodeWithTag(GardenTestTags.plant(it)).assertIsDisplayed() }
         listOf(
             GardenTestTags.LOADING, GardenTestTags.ERROR, GardenTestTags.EMPTY,

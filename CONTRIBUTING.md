@@ -22,7 +22,7 @@ Each numbered step is one PR. Keep a PR focused on its step.
 
 - Imperative mood, for example "Add bootstrap documentation".
 - A short subject line, with a body only when it helps.
-- No trailers.
+- No trailers, with one exception: a commit made with Claude Code ends with a blank line and the trailer `Co-Authored-By: Claude <noreply@anthropic.com>`. Commits in this repository carry it.
 
 ## Verification record
 
