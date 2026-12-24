@@ -1,0 +1,21 @@
+Focus Garden demo screenshots
+revision: 4f5cbe856e0561880099955686f05fb7e9fdff59
+device: sdk_gphone64_x86_64, API 34
+locale: persist.sys.locale='' ro.product.locale='en-US'
+display: Physical size: 1080x2400, Physical density: 420
+window_animation_scale: 0
+transition_animation_scale: 0
+animator_duration_scale: 0
+frame: 400 x 800 dp, font scale 1, seeded: 15 sessions over 10 days, today 2026-12-21 (UTC)
+files:
+  - focus-idle-light.png 1050x2100 102571 bytes sha256 20fc5ca12939c29a7d3c79513328680bcaae4f213f282de4df50c39c0501b150 ok
+  - focus-idle-dark.png 1050x2100 102298 bytes sha256 830c2aa8128eb22fd3968828777c669f754bc885d9d1e0355d398bf9b2702435 ok
+  - focus-running-light.png 1050x2100 111597 bytes sha256 51feadc7856dc81b18aa75bc1b40afc4c1bb6db925e548ce59f1a3633f04aa28 ok
+  - focus-running-dark.png 1050x2100 112224 bytes sha256 c112400191dda297e8ada98e023822136c29586585137f2e54b36c65a82d05e8 ok
+  - garden-light.png 1050x2100 202980 bytes sha256 4605ae3ea39dc5477b225b162b12e5a95c3e2185493751e788db2f698f6b7b85 ok
+  - garden-dark.png 1050x2100 201128 bytes sha256 7d95b7ee39fb36b70b8605aab53234835b6bc67ba8fcdc7825564f5392c54621 ok
+  - history-light.png 1050x2100 141668 bytes sha256 c11d8ab655e80233d006259cafa63e3fa961b8fcd92594ab2d666b6f701b78d0 ok
+  - history-dark.png 1050x2100 141399 bytes sha256 943c5bddc83b44c7f55ebe796cd38d51b72d31549f4df4d911ad0825354cc44d ok
+repeat check: second run produced byte-identical files
+elapsed: 72 s
+RESULT: OK
