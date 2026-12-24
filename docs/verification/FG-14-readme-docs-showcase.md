@@ -41,6 +41,7 @@ Highest evidence level reached: 4 (Android build verified) for the local checks 
 - `docs/verification/README.md`: six-module note. It adds the missing FG-01 and FG-02 records to the index, and this record.
 - `docs/architecture/README.md`: index row for record 001, which already existed, plus its status.
 - `docs/screenshots/`: eight PNGs and `manifest.txt` (new).
+- PR #23 review follow-up: `CONTRIBUTING.md` (trailer rule), `feature/garden/src/main/res/values/strings.xml` (summary separator), `feature/garden/src/test/.../StringResourceWhitespaceTest.kt` (new) and `app/src/androidTest/.../GardenScreenTest.kt` (summary text assertion). See "PR #23 review follow-up" below.
 
 ## Screenshot source
 
@@ -111,6 +112,24 @@ Not run:
   - Nits: version file locations, "Unknown date", "compiler-enforced" and "after an update".
 - Not applied: the CI facts bullet in CLAUDE.md leaves out `visual-evidence`. This text was not changed in this PR.
 
+## PR #23 review follow-up
+
+- B01: README credited `aat ui-test` with gating the FG-08 Garden interactions. The FG-08 record shows exit 1, T05 failed and T07 a false success (a toolkit defect), with structural evidence only. Fixed: README now says aat ui-test was exercised and exposed verification gaps, that the Garden interactions were verified by the API 34 instrumented tests, and links the [FG-08 record](FG-08-garden-polish-a11y.md).
+- N01: README now says a session that runs out in the background is reconciled when the app returns to the foreground. Checked against the code: `FocusRoute` calls `FocusViewModel.onForegrounded()` on `Lifecycle.Event.ON_START`, which calls `FocusSessionRepository.completeIfExpired()` (after `retry()` if storage had failed); the repository records it only if it is not already recorded.
+- N02: "current `beta` head" became "verified `beta` revision".
+- N03: not done in this PR. The screenshots are refreshed from a CI run after PR #21 merges, so `docs/screenshots/` still shows the old summary without spaces.
+- N04: fixed. `garden_summary_separator` is now the quoted value `", "`, which aapt2 keeps. There is only a default `values/strings.xml` in each module, so no translation had the same problem. Tests added: `StringResourceWhitespaceTest` (JVM, `:feature:garden`) fails on any unquoted string or plural item with leading or trailing whitespace and pins the separator; it failed with the old value (exit 1, both checks) and passes with the fix. `GardenScreenTest.populatedShowsPlantsAndOnlyPlantsAreTappable` now asserts the summary text ("In view: " and parts joined by ", "); it runs in CI only.
+- N05: `CONTRIBUTING.md` now states the one exception to "no trailers": commits made with Claude Code end with `Co-Authored-By: Claude <noreply@anthropic.com>`, which commits in this repository carry.
+
+Local checks for the follow-up (JDK 17.0.21):
+
+| Command | Exit | Result |
+|---|---|---|
+| `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | `BUILD SUCCESSFUL in 1m 4s`. Debug unit tests: 225, 0 failures, 0 errors, 0 skipped |
+
+Not run locally: the instrumented tests (including the new `GardenScreenTest` assertion), as no emulator runs in this session. CI runs them on this PR.
+
 ## Manual interventions
 
 - `JAVA_HOME` set by hand to the installed JDK 17. `java` is not on PATH.
@@ -120,7 +139,7 @@ Not run:
 
 - The docs describe `beta`. FG-09 to FG-13 (PRs #17 to #21) are open and not described.
 - Two toolkit clones were loaded: 6126e97 and the 527d975 pin. CLAUDE.md names the `android-agent-toolkit:` plugin, so `android-select-architecture` ran from 527d975. The pin in CLAUDE.md was not moved.
-- Found in the Garden screenshot, not fixed: the summary reads "In view: 3 sprouts,7 saplings,5 mature trees". There is no space after the commas. `feature/garden/src/main/res/values/strings.xml:24` (`<string name="garden_summary_separator">, </string>`) loses its trailing space, because Android resource compilation trims unquoted whitespace. Fixing it is a code change for a later step, for example `" "` escaping or a quoted value with a test.
+- The Garden screenshot shows the summary as "In view: 3 sprouts,7 saplings,5 mature trees", with no space after the commas, because aapt2 trimmed the unquoted separator. Fixed in the PR #23 follow-up (N04). The screenshot still shows the old text until it is refreshed from a CI run after PR #21 merges (N03).
 - The emulator gate has not run on API 26 and 36 since FG-06.
 
 ## Verdict

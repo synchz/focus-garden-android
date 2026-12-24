@@ -28,7 +28,7 @@ Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](
 - Choose a session length: 1, 15, 25 or 50 minutes.
 - Start, pause and resume. Cancel asks first ("Keep going" or "Discard session"). Only one session can be active.
 - A countdown ring and the remaining time. Time is measured with a monotonic clock (`SystemClock.elapsedRealtime()`), never with wall-clock time.
-- A session that runs to its full length is recorded exactly once, also when it ends while the app is in the background. A short sprout animation plays once per completion.
+- A session that runs to its full length is recorded exactly once. If it runs out while the app is in the background, it is reconciled when the app returns to the foreground: the Focus screen asks the repository to record the expired session, and nothing is recorded twice if it was already recorded. A short sprout animation plays once per completion.
 - Sessions survive rotation, activity recreation and process death within the same boot. After a reboot, or when the boot cannot be confirmed, an active session is interrupted with no credit, and a one time notice says so.
 - Loading until the stored state is known, and an Error state with Retry when storage fails.
 
@@ -144,7 +144,7 @@ There is no signing key in the repository. The release build is unsigned. CI sig
 
 ## Verification status
 
-Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the current `beta` head (`547ec88`):
+Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the verified `beta` revision (`547ec88`):
 
 | Check | Where | Result |
 |---|---|---|
@@ -168,7 +168,7 @@ Focus Garden is the flagship sample app for [agent-toolkit-for-android](https://
 
 - Skills guide the work. For example, `android-select-architecture` chose and recorded the module structure, and `android-ui-engineering`, `jetpack-compose` and `android-accessibility` shaped the Garden detail sheet.
 - Read-only specialist agents review it. For example, `android-architect` reviews boundaries and `android-reviewer` reviews diffs. The agents report only and do not edit.
-- The `aat` command line supplies tool checks: `aat ui-test` gated the FG-08 Garden interactions, and in FG-14 `aat inspect` supplied the static project facts and `aat refine` checked the story plan.
+- The `aat` command line supplies tool checks. For FG-08, aat ui-test was exercised and exposed verification gaps, including a toolkit defect. Garden interactions were subsequently verified through API 34 instrumented tests. In FG-14, aat inspect supplied static project facts and aat refine checked the story plan. See the [FG-08 verification record](docs/verification/FG-08-garden-polish-a11y.md).
 - A person decides what merges. Every PR that changes code, build files, CI or schemas carries a verification record. Nothing is reported as passed without its command and result.
 
 Toolkit revisions: the install recorded in [CLAUDE.md](CLAUDE.md) is revision `527d975` (version 0.1.0-alpha.1, plugin name `android-agent-toolkit`). FG-07, FG-08 and FG-14 were worked with a clone at `6126e97` (version 0.2.0-rc.1, plugin name `agent-toolkit-for-android`). The records of those steps name the revision they used. The toolkit is treated as a versioned dependency and is never edited from this repository. Toolkit defects found while building the app are written down for the toolkit maintainers, outside this repository.

@@ -21,7 +21,8 @@
         <item quantity="other">%d saved sessions could not be read, so they have no plants.</item>
     </plurals>
     <string name="garden_summary">In view: %1$s</string>
-    <string name="garden_summary_separator">, </string>
+    <!-- Quoted: aapt2 trims unquoted leading and trailing spaces, which joined the parts as "1 seed,2 sprouts". -->
+    <string name="garden_summary_separator">", "</string>
     <plurals name="garden_count_seed">
         <item quantity="one">%d seed</item>
         <item quantity="other">%d seeds</item>
