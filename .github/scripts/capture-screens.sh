@@ -24,7 +24,12 @@
 # <label>-diag-<tag>.txt and .png (focused window, resumed activity, filtered logcat, head of the last UI
 # dump, screenshot) and named in the manifest. When the app is not the focused window, BACK is pressed
 # and the activity restarted, at most 3 rounds. recover_foreground returns non-zero when the app is still
-# not focused after those rounds, and the configuration is then marked FAILED.
+# not focused after those rounds, and the configuration is then marked FAILED. When the focused window
+# cannot be read (dumpsys window fails, times out after its retry or prints no mCurrentFocus line),
+# recover_foreground fails closed at once, without BACK or a restart: the configuration is FAILED and a
+# recording a WARNING, naming the unreadable focus as an infrastructure verification failure. The same
+# applies to the read after tapping "Close app" on another package's dialog: no force-stop of that
+# package and no restart.
 #
 # An ANR or crash dialog of the app itself ("Not Responding" or "Application Error" naming
 # org.synchz.focusgarden) is an app fault, never a recovery: diagnostics are collected, the current
@@ -69,6 +74,9 @@ LAST_DUMP=""
 DIAG_FILES=""
 APP_FAULT=""
 FOCUS_FAIL=""
+FOCUS_UNREADABLE=""
+FOCUS_LINE=""
+FOCUS_CAUSE=""
 FRESH_FAIL=""
 FRESH_DIAG=""
 
@@ -207,8 +215,8 @@ ensure_orientation() {
       log "landscape reached on attempt $attempt"
       return 0
     fi
-    # An app ANR or crash is not a rotation problem: stop retrying.
-    if [ -n "$APP_FAULT" ]; then return 1; fi
+    # An app ANR or crash, or a focused window that cannot be read, is not a rotation problem: stop retrying.
+    if [ -n "$APP_FAULT" ] || [ -n "$FOCUS_UNREADABLE" ]; then return 1; fi
     log "NOTE: landscape attempt $attempt of 3 failed"
   done
   return 1
@@ -383,11 +391,17 @@ dialog_package() {
 }
 
 # dismiss_system_dialog <focus line>: clears an ANR or crash dialog of another package. Taps "Close app"
-# (aerr_close) from a fresh UI dump; when the tap is not possible or the dialog stays, force-stops the
-# package the dialog names. When the dialog names the app itself ($PACKAGE) it is an app fault: collects
-# diagnostics, sets APP_FAULT and returns 1 without touching the app. Returns 0 otherwise.
+# (aerr_close) from a fresh UI dump, then reads the focused window again with read_focus. That read has
+# three outcomes: the dialog is confirmed dismissed (any other focus, including "mCurrentFocus=null",
+# which means no window has focus): returns 0; the dialog is confirmed still present: force-stops the
+# package the dialog names, as when the tap is not possible, and returns 0; the read is unavailable
+# (see read_focus): the state is unknown, so it sets FOCUS_FAIL to an infrastructure verification
+# failure naming the cause, sets FOCUS_UNREADABLE, logs an ERROR and returns 1 at once, without a
+# force-stop. Its callers then return without starting the activity, and collect diagnostics once as
+# for an unreadable read in recover_foreground. When the dialog names the app itself ($PACKAGE) it is an
+# app fault: collects diagnostics, sets APP_FAULT and returns 1 without touching the app.
 dismiss_system_dialog() {
-  local focus="$1" dump="$WORK/dialog.xml" pkg now
+  local focus="$1" dump="$WORK/dialog.xml" pkg
   pkg="$(dialog_package "$focus")"
   if [ "$pkg" = "$PACKAGE" ]; then
     log "ERROR: $PACKAGE shows its own ANR or crash dialog (${focus})"
@@ -400,8 +414,13 @@ dismiss_system_dialog() {
     log "NOTE: dismissing system dialog (${pkg:-unknown package}) by tapping aerr_close"
     tap_node "$dump" android:id/aerr_close || true
     sleep 2
-    now="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
-    case "$now" in
+    if ! read_focus; then
+      FOCUS_FAIL="focused window unreadable after tapping Close app on a system dialog ($FOCUS_CAUSE)"
+      FOCUS_UNREADABLE=1
+      log "ERROR: $FOCUS_FAIL; not force-stopping ${pkg:-the dialog package} and not starting the activity"
+      return 1
+    fi
+    case "$FOCUS_LINE" in
       *"Not Responding"* | *"Application Error"*) ;;
       *) return 0 ;;
     esac
@@ -417,16 +436,51 @@ dismiss_system_dialog() {
   return 0
 }
 
+# read_focus: reads the focused window with dumpsys window (read-only, so the wrapper retries a timeout
+# once). Returns 0 and sets FOCUS_LINE to the first mCurrentFocus line when the read is available.
+# Returns 1 and sets FOCUS_CAUSE when it is not: the dumpsys call exited non-zero (including a timeout,
+# 124, or 137 reported as 124, still failing after the wrapper's one retry), or its output has no
+# mCurrentFocus line at all (an empty or broken dumpsys). An unavailable read means the state is
+# unknown, not healthy. A successful read whose line is "mCurrentFocus=null" is an answer: no window has
+# focus. stderr of the dumpsys call goes to a file, never into the focus text, and is logged on failure.
+read_focus() {
+  local werr="$WORK/dumpsys-window.err" wout wrc=0
+  FOCUS_LINE=""
+  FOCUS_CAUSE=""
+  wout="$(adb shell dumpsys window 2> "$werr")" || wrc=$?
+  FOCUS_LINE="$(printf '%s\n' "$wout" | grep mCurrentFocus | head -1 || true)"
+  if [ "$wrc" -ne 0 ]; then
+    FOCUS_CAUSE="dumpsys window exit $wrc"
+  elif [ -z "$FOCUS_LINE" ]; then
+    FOCUS_CAUSE="dumpsys window exit 0 with no mCurrentFocus line"
+  else
+    return 0
+  fi
+  if [ -s "$werr" ]; then log "NOTE: dumpsys window stderr: $(tr -d '\r' < "$werr" | tr '\n' ' ' | head -c 200)"; fi
+  return 1
+}
+
 # recover_foreground: returns 0 only when the focused window is the app and not an ANR or crash dialog.
 # For an ANR or crash dialog of another package it dismisses the dialog (see dismiss_system_dialog) and
 # starts the activity again. For the app's own dialog it returns 1 at once (APP_FAULT is set) and does
-# not start the app. For other windows it presses BACK and starts the activity. BACK does not close an
-# ANR dialog, so it is only pressed for other windows. Waits 3 s per round, at most 3 rounds; returns 1
-# (and sets FOCUS_FAIL) when the app is still not focused after them.
+# not start the app. For other windows, including "mCurrentFocus=null" (no window has focus), it presses
+# BACK and starts the activity. BACK does not close an ANR dialog, so it is only pressed for other
+# windows. Waits 3 s per round, at most 3 rounds; returns 1 (and sets FOCUS_FAIL) when the app is still
+# not focused after them.
+# It fails closed when the focused window cannot be read (see read_focus), in a round or after the last
+# one: the state is unknown, and BACK or a new start could hide an app ANR or crash dialog nobody saw.
+# It then sets FOCUS_FAIL to an infrastructure verification failure naming the cause, sets
+# FOCUS_UNREADABLE, logs an ERROR and returns 1 without pressing BACK and without starting the activity.
+# The same holds when the read after tapping Close app on another package's dialog is unavailable:
+# dismiss_system_dialog returns 1 with FOCUS_UNREADABLE set, and recover_foreground returns 1 before its
+# am start, in a round and after the last one.
+# It does not collect diagnostics itself: its callers do, once (config_failed, record_completed, the final
+# portrait wait), and the diagnostics name FOCUS_FAIL as the failure reason.
 recover_foreground() {
   local n focus
   for n in 1 2 3; do
-    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+    if ! read_focus; then recover_focus_unreadable; return 1; fi
+    focus="$FOCUS_LINE"
     case "$focus" in
       *"Not Responding"* | *"Application Error"*)
         dismiss_system_dialog "$focus" || return 1 ;;
@@ -438,7 +492,8 @@ recover_foreground() {
     adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
     sleep 3
   done
-  focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+  if ! read_focus; then recover_focus_unreadable; return 1; fi
+  focus="$FOCUS_LINE"
   case "$focus" in
     *"Not Responding"* | *"Application Error"*)
       dismiss_system_dialog "$focus" || return 1 ;;
@@ -447,6 +502,13 @@ recover_foreground() {
   log "NOTE: app still not focused after recovery (${focus:-no focus info})"
   FOCUS_FAIL="app still not focused after recovery"
   return 1
+}
+
+# recover_focus_unreadable: the fail closed path of recover_foreground (FOCUS_CAUSE comes from read_focus).
+recover_focus_unreadable() {
+  FOCUS_FAIL="focused window unreadable in recover_foreground ($FOCUS_CAUSE)"
+  FOCUS_UNREADABLE=1
+  log "ERROR: $FOCUS_FAIL; not pressing BACK and not starting the activity"
 }
 
 # find_start <orientation> <dump>: waits for the Start control, then scrolls up to 3 times. Sets
@@ -570,7 +632,9 @@ fresh_app() {
   # could then succeed and hide the fault. That dialog is handled as everywhere else
   # (dismiss_system_dialog): APP_FAULT is set, diagnostics are collected and fresh_app returns 1 without
   # a force-stop or a second start. A dialog of another package (System UI, the launcher) is dismissed
-  # and the recovery goes on.
+  # and the recovery goes on, unless the focus read after tapping Close app is unavailable: then
+  # FOCUS_FAIL and FOCUS_UNREADABLE are set (see dismiss_system_dialog) and fresh_app returns 1 without
+  # the force-stop and the second start; the caller collects the diagnostics.
   # The force-stop and the second start run only when the read confirmed that no app fault is showing.
   # When the read is unavailable, the state is unknown, not healthy: the dumpsys call exited non-zero
   # (including a timeout, 124, or 137 reported as 124, still failing after the wrapper's one read-only
@@ -580,8 +644,8 @@ fresh_app() {
   # force-stop (which could erase an app ANR or crash dialog nobody saw) and without a second start.
   # A successful read whose focus line is "mCurrentFocus=null" is an answer, not a failure: no window
   # has focus, so no app dialog is visible, as in recover_foreground, and the recovery runs.
-  # stderr of the dumpsys call goes to a file, never into the focus text, and is logged on failure.
-  local attempt=1 why first timed_out focus wout wrc werr cause
+  # The read is read_focus, which recover_foreground uses too.
+  local attempt=1 why first timed_out focus
   while :; do
     rc=0
     out="$(adb shell am start -W -n "$ACTIVITY" 2>&1)" || rc=$?
@@ -608,27 +672,21 @@ fresh_app() {
       log "ERROR: $FRESH_FAIL"
       return "$rc"
     fi
-    werr="$WORK/dumpsys-window.err"
-    wrc=0
-    wout="$(adb shell dumpsys window 2> "$werr")" || wrc=$?
-    focus="$(printf '%s\n' "$wout" | grep mCurrentFocus | head -1 || true)"
-    cause=""
-    if [ "$wrc" -ne 0 ]; then
-      cause="dumpsys window exit $wrc"
-    elif [ -z "$focus" ]; then
-      cause="dumpsys window exit 0 with no mCurrentFocus line"
-    fi
-    if [ -n "$cause" ]; then
-      if [ -s "$werr" ]; then log "NOTE: dumpsys window stderr: $(tr -d '\r' < "$werr" | tr '\n' ' ' | head -c 200)"; fi
-      FRESH_FAIL="focused window unreadable after the timed out am start -W ($cause); app fault could not be ruled out"
+    if ! read_focus; then
+      FRESH_FAIL="focused window unreadable after the timed out am start -W ($FOCUS_CAUSE); app fault could not be ruled out"
       log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
       collect_diag "$tag-focus-unreadable"
       FRESH_DIAG=1
       return 1
     fi
+    focus="$FOCUS_LINE"
     case "$focus" in
       *"Not Responding"* | *"Application Error"*)
         if ! dismiss_system_dialog "$focus"; then
+          if [ -n "$FOCUS_UNREADABLE" ]; then
+            log "ERROR: $FOCUS_FAIL after the timed out am start -W; not force-stopping and not starting again"
+            return 1
+          fi
           FRESH_FAIL="am start -W timed out ($why) with the app's own ANR or crash dialog in focus"
           log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
           return 1
@@ -674,7 +732,7 @@ check_shot() {
 }
 
 # config_failed <name> <orientation> <settings note>: records FAILED for an app fault (APP_FAULT), an
-# app that could not be focused (FOCUS_FAIL) or a failed force-stop, pm clear or start in fresh_app
+# app that could not be focused or whose focused window could not be read (FOCUS_FAIL) or a failed force-stop, pm clear or start in fresh_app
 # (FRESH_FAIL, which names the command), with no screenshots. Diagnostics come from the fault or from
 # fresh_app (FRESH_DIAG), or are collected now. Force-stopping the app afterwards is cleanup so the next configuration does not meet the
 # same dialog; it does not make this configuration succeed.
@@ -698,6 +756,7 @@ capture_config() {
   BAD_REASON=""
   APP_FAULT=""
   FOCUS_FAIL=""
+  FOCUS_UNREADABLE=""
   FRESH_FAIL=""
   FRESH_DIAG=""
   if [ -n "$SETTING_BAD" ]; then ok=0; reason="$SETTING_BAD"; fi
@@ -707,7 +766,7 @@ capture_config() {
   fi
   if ! ensure_orientation "$want"; then
     log "NOTE: $want not reached for $name"
-    if [ -n "$APP_FAULT" ]; then
+    if [ -n "$APP_FAULT" ] || [ -n "$FOCUS_UNREADABLE" ]; then
       config_failed "$name" "$want" "$note"
       return 0
     fi
@@ -770,6 +829,7 @@ record_completed() {
   log "recording $video: animation scale $scale, size ${rec_size:-device default}"
   APP_FAULT=""
   FOCUS_FAIL=""
+  FOCUS_UNREADABLE=""
   FRESH_FAIL=""
   FRESH_DIAG=""
   if ! fresh_app "record-$suffix"; then

@@ -1,8 +1,8 @@
 # FG-13: CI emulator demo screenshots
 
 Date: 2026-12-24
-App commit: branch `feat/fg-13-ci-emulator-screenshots`. The CI capture result below is for head fcaf546 (beta merged in), CI run [51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707). The review fix for PR #21 (fail-closed folder check, raw instrumentation output and skip detection) is the next commit on top of fcaf546 and has not yet run in CI.
-Toolkit commit: 6126e97 (the loaded clone; CLAUDE.md still records 527d975, see Known limitations)
+App commit: branch `feat/fg-13-ci-emulator-screenshots`. The CI capture result below is for head fcaf546 (beta merged in), CI run [51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707). The review fix for PR #21 (fail-closed folder check, raw instrumentation output and skip detection) is on top of fcaf546. The final PR #21 head 49ef7fa passed Android CI run [51475864120](https://github.com/synchz/focus-garden-android/actions/runs/51475864120) (`build`, `emulator-launch` and `visual-evidence`) and emulator gate run [51475864115](https://github.com/synchz/focus-garden-android/actions/runs/51475864115) (`scope` passed; the API 26, 34, 36 matrix was skipped, as PR #21 changes no gate file). PR #21 was squash-merged into `beta` as 182ee65.
+Toolkit commit: 6126e97 (the loaded clone; CLAUDE.md records the 527d975 install and names the 6126e97 clone, see Known limitations)
 Claude Code version: not recorded (the `claude` binary is not on PATH in this session)
 Claude model: claude-opus-5-5
 
@@ -109,9 +109,9 @@ None.
 
 - The capture adds two instrumented runs, about 1 to 3 minutes estimated, to `emulator-launch`, whose 45 minute limit is unchanged. Recent runs of the job took 8 to 11 minutes.
 - The captures are of the 400 x 800 dp frame, not the whole device screen: no status bar, no system navigation bar.
-- The toolkit clone loaded in this session is at 6126e97, not the 527d975 recorded in CLAUDE.md. Toolkit defects found during FG-13 were logged outside this repository.
+- The toolkit clone loaded in this session is at 6126e97, not the 527d975 install recorded in CLAUDE.md. CLAUDE.md and README now name both revisions; the install pin was not moved. Toolkit defects found during FG-13 were logged outside this repository.
 
 ## Verdict
 
-PASS for the emulator capture at fcaf546: CI run [51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707), jobs `build`, `emulator-launch` and `visual-evidence` passed; eight screenshots of 1050x2100; the repeat capture was byte-identical. The PR #21 review fix on top of it has not run in CI yet (raw `-r` output on the emulator is still to be seen). PASS for the local checks above.
+PASS for the emulator capture at fcaf546: CI run [51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707), jobs `build`, `emulator-launch` and `visual-evidence` passed; eight screenshots of 1050x2100; the repeat capture was byte-identical. PASS in CI for the PR #21 review fix at the final head 49ef7fa: Android CI run [51475864120](https://github.com/synchz/focus-garden-android/actions/runs/51475864120), jobs `build`, `emulator-launch` and `visual-evidence` passed; emulator gate run [51475864115](https://github.com/synchz/focus-garden-android/actions/runs/51475864115) passed its `scope` job (matrix skipped). The fcaf546 result above is kept as history. PASS for the local checks above.
 Approved by:

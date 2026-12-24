@@ -129,7 +129,7 @@ None. Toolkit defects and friction are logged outside the app repo (`<toolkit-de
 - A completion that arrives before the preferences are read gets no haptic. Preferences are read at start-up, well before any session can end.
 - The completion haptic, like the celebration, plays only when the Focus screen watched the session run in this composition.
 - Logs at info level stay in release builds. The FG-07 R8 configuration does not strip them (`app/proguard-rules.pro` has no `-assumenosideeffects` rule).
-- CLAUDE.md records the toolkit at `527d975`, while the skills came from the clone at `6126e97`.
+- CLAUDE.md records the toolkit install at `527d975`, while the skills came from the clone at `6126e97`. CLAUDE.md and README now name both revisions and the stories that used `6126e97`; the install pin was not moved.
 
 ## Verdict
 

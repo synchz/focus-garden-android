@@ -1,5 +1,5 @@
 Focus Garden demo screenshots
-revision: 4f5cbe856e0561880099955686f05fb7e9fdff59
+revision: a47447ff47c22b1d191fec69345d33b18a4a050f
 device: sdk_gphone64_x86_64, API 34
 locale: persist.sys.locale='' ro.product.locale='en-US'
 display: Physical size: 1080x2400, Physical density: 420
@@ -8,14 +8,14 @@ transition_animation_scale: 0
 animator_duration_scale: 0
 frame: 400 x 800 dp, font scale 1, seeded: 15 sessions over 10 days, today 2026-12-21 (UTC)
 files:
-  - focus-idle-light.png 1050x2100 102571 bytes sha256 20fc5ca12939c29a7d3c79513328680bcaae4f213f282de4df50c39c0501b150 ok
-  - focus-idle-dark.png 1050x2100 102298 bytes sha256 830c2aa8128eb22fd3968828777c669f754bc885d9d1e0355d398bf9b2702435 ok
-  - focus-running-light.png 1050x2100 111597 bytes sha256 51feadc7856dc81b18aa75bc1b40afc4c1bb6db925e548ce59f1a3633f04aa28 ok
-  - focus-running-dark.png 1050x2100 112224 bytes sha256 c112400191dda297e8ada98e023822136c29586585137f2e54b36c65a82d05e8 ok
-  - garden-light.png 1050x2100 202980 bytes sha256 4605ae3ea39dc5477b225b162b12e5a95c3e2185493751e788db2f698f6b7b85 ok
-  - garden-dark.png 1050x2100 201128 bytes sha256 7d95b7ee39fb36b70b8605aab53234835b6bc67ba8fcdc7825564f5392c54621 ok
-  - history-light.png 1050x2100 141668 bytes sha256 c11d8ab655e80233d006259cafa63e3fa961b8fcd92594ab2d666b6f701b78d0 ok
-  - history-dark.png 1050x2100 141399 bytes sha256 943c5bddc83b44c7f55ebe796cd38d51b72d31549f4df4d911ad0825354cc44d ok
+  - focus-idle-light.png 1050x2100 142360 bytes sha256 6e06dbea80827b1ecf039ae935b89a3dc31c1369d6258ca2b7480982d31b2729 ok
+  - focus-idle-dark.png 1050x2100 141405 bytes sha256 ded38a84dfcd04a1b9e11428f14257fc5478ee03d63be63becc5784fb3fd2d2b ok
+  - focus-running-light.png 1050x2100 144674 bytes sha256 5a4fc5726aa387611cc5a46ce4fc2b6afbf656fd5add41e9951d6ad5418f6f72 ok
+  - focus-running-dark.png 1050x2100 144484 bytes sha256 5193caea06ef6e5d266fcb3592caf3222456e57087ce4c962a93c894069fc697 ok
+  - garden-light.png 1050x2100 203128 bytes sha256 7159e0a9004985d5cc3b9e5a583b195e17ffacef7bd415c33d47fba3aff67d41 ok
+  - garden-dark.png 1050x2100 201102 bytes sha256 9f85530f6864094382f4c90d3e1fbf163ca55ba209d5fb35895287661fb9107e ok
+  - history-light.png 1050x2100 141810 bytes sha256 073cdfa25f6d14a2b489b4cae34eb7044a162cab78e8bf72385e607b3c61c73e ok
+  - history-dark.png 1050x2100 140466 bytes sha256 90d911aa754337bcd560fd02908bbe6107abc1ea7ef12a3b2539446ab53c226d ok
 repeat check: second run produced byte-identical files
-elapsed: 72 s
+elapsed: 68 s
 RESULT: OK

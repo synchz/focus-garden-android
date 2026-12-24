@@ -10,15 +10,15 @@ This README describes the `beta` branch. Work in open pull requests is not descr
 
 | | Focus (idle) | Focus (running) | Garden | History |
 |---|---|---|---|---|
-| Light | <img src="docs/screenshots/focus-idle-light.png" width="180" alt="Focus screen, light theme, idle with the 25 minute preset selected and 25:00 in the ring"> | <img src="docs/screenshots/focus-running-light.png" width="180" alt="Focus screen, light theme, a 25 minute session running at 17:42 with Pause and Cancel session"> | <img src="docs/screenshots/garden-light.png" width="180" alt="Garden screen, light theme, 15 plants grown, milestone card with Thriving Grove reached and a grid of plants"> | <img src="docs/screenshots/history-light.png" width="180" alt="History screen, light theme, 15 sessions and 7 h 50 min of focus, seven day bar chart and completed sessions"> |
-| Dark | <img src="docs/screenshots/focus-idle-dark.png" width="180" alt="Focus screen, dark theme, idle"> | <img src="docs/screenshots/focus-running-dark.png" width="180" alt="Focus screen, dark theme, session running at 17:42"> | <img src="docs/screenshots/garden-dark.png" width="180" alt="Garden screen, dark theme, 15 plants grown"> | <img src="docs/screenshots/history-dark.png" width="180" alt="History screen, dark theme, seven day chart"> |
+| Light | <img src="docs/screenshots/focus-idle-light.png" width="180" alt="Focus screen, light theme, idle with the 25 minute preset and the General tag selected, the other tags Deep work, Study, Reading and Creative, and 25:00 in the ring"> | <img src="docs/screenshots/focus-running-light.png" width="180" alt="Focus screen, light theme, a 25 minute session tagged General running at 17:42, length and tag chips dimmed, with Pause and Cancel session"> | <img src="docs/screenshots/garden-light.png" width="180" alt="Garden screen, light theme, 15 plants grown, milestone card with Thriving Grove reached, the summary In view: 3 sprouts, 7 saplings, 5 mature trees, and a grid of plants"> | <img src="docs/screenshots/history-light.png" width="180" alt="History screen, light theme, 15 sessions and 7 h 50 min of focus, a daily streak card with a current and best streak of 7 days, the seven day bar chart and the Share summary button"> |
+| Dark | <img src="docs/screenshots/focus-idle-dark.png" width="180" alt="Focus screen, dark theme, idle with the 25 minute preset and the General tag selected"> | <img src="docs/screenshots/focus-running-dark.png" width="180" alt="Focus screen, dark theme, session running at 17:42"> | <img src="docs/screenshots/garden-dark.png" width="180" alt="Garden screen, dark theme, 15 plants grown, milestone card and plant grid"> | <img src="docs/screenshots/history-dark.png" width="180" alt="History screen, dark theme, totals, daily streak card and seven day chart"> |
 
-Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707), from [PR #21](https://github.com/synchz/focus-garden-android/pull/21) (FG-13). That run tested the PR before it merged: `beta` at `a54c140` (after FG-08) plus a screenshot test (`DemoScreenshotTest`) and its CI script, so the screens show the app as it was before FG-10, FG-11 and FG-12 merged. PR #21 has since merged into `beta` (`182ee65`), so the test and its CI script are now on `beta`. The screenshots have not been refreshed since. Details:
+Source: the `focus-garden-screenshots` artifact of [Android CI run 51576487756](https://github.com/synchz/focus-garden-android/actions/runs/51576487756), the push to `beta` at `a47447f`, after FG-09 ([PR #18](https://github.com/synchz/focus-garden-android/pull/18)) merged. So the screens show the app after FG-09 to FG-14: the tag chips on Focus, the daily streak card and Share summary on History, and the Garden summary with its corrected ", " spacing. They replace the first set, from [run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707) (PR #21, before FG-10, FG-11 and FG-12 merged). Details:
 
-- The run built the pull request merge revision `4f5cbe8` (head `fcaf546` merged into `beta`).
+- The manifest records revision `a47447f` (`a47447ff47c22b1d191fec69345d33b18a4a050f`) and `RESULT: OK`.
 - Device: API 34 Google APIs emulator (`sdk_gphone64_x86_64`) in CI. Not a physical device.
 - `DemoScreenshotTest` draws the real navigation host and ViewModels in a 400 x 800 dp frame at font scale 1, with animations off and locale en-US. The data is 15 completed sessions over 10 days, seeded into an in-memory Room repository with fake clocks. "Today" is 2026-12-21 (UTC).
-- The capture ran twice and produced byte-identical files. [docs/screenshots/manifest.txt](docs/screenshots/manifest.txt) holds the SHA-256 of each file. The copies here match it.
+- The capture ran twice and produced byte-identical files. [docs/screenshots/manifest.txt](docs/screenshots/manifest.txt) holds the SHA-256 of each file. The copies here are unchanged and match it.
 - These are demo images, not reference images. No test compares the app against them.
 
 ## What the app does
@@ -26,6 +26,7 @@ Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](
 ### Focus
 
 - Choose a session length: 1, 15, 25 or 50 minutes.
+- Optionally tag the session: General (the default), Deep work, Study, Reading or Creative. A tag is only a label for History; it never changes timing or credit.
 - Start, pause and resume. Cancel asks first ("Keep going" or "Discard session"). Only one session can be active.
 - A countdown ring and the remaining time. Time is measured with a monotonic clock (`SystemClock.elapsedRealtime()`), never with wall-clock time.
 - A session that runs to its full length is recorded exactly once. If it runs out while the app is in the background, it is reconciled when the app returns to the foreground: the Focus screen asks the repository to record the expired session, and nothing is recorded twice if it was already recorded. A short sprout animation plays once per completion.
@@ -44,8 +45,11 @@ Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](
 ### History
 
 - Lifetime totals: sessions completed and total focus time.
+- Daily streaks: the current streak and the best streak, in days with at least one completed session.
 - A seven-day bar chart that ends today. It follows local midnight and changes of date, time and time zone.
 - A read-only list of completed sessions, each with the date and time it was recorded, in the time zone it was recorded in. A legacy row without a stored date shows "Unknown date".
+- Filters for the list by date window (7D, 30D, All) and by tag. They limit the list and the summary only, never the totals, streaks or chart.
+- Share summary: a plain text summary handed to the system share sheet (no permission, no network).
 
 ### Across the app
 
@@ -96,7 +100,7 @@ graph TD
 | `:feature:garden` | Android library (Compose, Hilt, KSP) | Garden screen, plant art, plant detail, milestones, `GardenViewModel` | `:core:domain` |
 | `:feature:history` | Android library (Compose, Hilt, KSP) | History screen, chart, totals, session list, `HistoryViewModel` | `:core:domain` |
 | `:core:domain` | Pure Kotlin JVM | Models, the session state machine (`FocusRules`), restore timing, Garden and History rules, repository and clock contracts | no project module |
-| `:core:data` | Android library (Room, KSP, no Hilt) | Room database (schema version 2, migration from 1), internal `RoomFocusRepository`, public `FocusRepositoryFactory` | `:core:domain` |
+| `:core:data` | Android library (Room, KSP, no Hilt) | Room database (schema version 3, migrations 1 to 2 and 2 to 3), internal `RoomFocusRepository`, public `FocusRepositoryFactory` | `:core:domain` |
 
 Boundary rules:
 
@@ -149,15 +153,15 @@ There is no signing key in the repository. The release build is unsigned. CI sig
 
 ## Verification status
 
-Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the last verified `beta` revision (`406fa62`, after FG-13, FG-10 and FG-11 merged). FG-12 ([PR #20](https://github.com/synchz/focus-garden-android/pull/20)) has since merged, and `8d969f8` is the current `beta` head; the rows below do not cover it:
+Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the last verified `beta` revision (`a47447f`, after FG-09 merged):
 
 | Check | Where | Result |
 |---|---|---|
-| Architecture check, unit tests, schema check, lint, debug and R8 release APKs, release APK check | CI `build`, [run 51523463413](https://github.com/synchz/focus-garden-android/actions/runs/51523463413) (push to `beta`, `406fa62`) | passed |
-| Instrumented tests on the API 34 emulator: 111 in `:app` (2 skipped: `DemoScreenshotTest`, which runs only with `fgScreenshots=true`), 85 in `:core:data` | CI `emulator-launch`, same run | passed, 0 failures and 0 errors |
+| Architecture check, unit tests, schema check, lint, debug and R8 release APKs, release APK check | CI `build`, [run 51576487756](https://github.com/synchz/focus-garden-android/actions/runs/51576487756) (push to `beta`, `a47447f`) | passed |
+| Instrumented tests on the API 34 emulator: 146 in `:app` (2 skipped: `DemoScreenshotTest`, which runs only with `fgScreenshots=true`), 96 in `:core:data` | CI `emulator-launch`, same run | passed, 0 failed |
 | Launch smoke, process death smokes and release launch smoke on the API 34 emulator | CI `emulator-launch`, same run | passed |
-| Emulator gate on API 26, 34 and 36 | [run 50745932073](https://github.com/synchz/focus-garden-android/actions/runs/50745932073), on the FG-06 head `6f0455d` ([PR #12](https://github.com/synchz/focus-garden-android/pull/12)) | passed on FG-06 (see the [FG-14 record](docs/verification/FG-14-readme-docs-showcase.md)). Not run since: the later merges into `beta` (FG-07, FG-08, FG-13, FG-10, FG-11, FG-12 and docs and config PRs) did not change the gate files, so the gate did not run on them. It runs again on the next pull request into `develop` |
-| Light and dark screenshots on the API 34 emulator | [run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707) ([PR #21](https://github.com/synchz/focus-garden-android/pull/21), on `beta` at `a54c140`, before FG-10, FG-11 and FG-12) | captured and checked (see [Screenshots](#screenshots)) |
+| Emulator gate on API 26, 34 and 36 | [run 50745932073](https://github.com/synchz/focus-garden-android/actions/runs/50745932073), on the FG-06 head `6f0455d` ([PR #12](https://github.com/synchz/focus-garden-android/pull/12)) | passed on FG-06 (see the [FG-14 record](docs/verification/FG-14-readme-docs-showcase.md)). Not run since: the later merges into `beta` (FG-07, FG-08, FG-13, FG-10, FG-11, FG-12, FG-14, FG-09 and docs and config PRs) did not change the gate files, so the gate did not run on them. It runs again on the next pull request into `develop` |
+| Light and dark screenshots on the API 34 emulator | [run 51576487756](https://github.com/synchz/focus-garden-android/actions/runs/51576487756) (push to `beta`, `a47447f`) | captured and checked (see [Screenshots](#screenshots)) |
 | Physical device | Maintainer report of 2026-12-07 ([record](docs/verification/physical-device-check-2026-12-07.md)) | reported working. That build came before the Garden and History screens, and the phone model and per-check results were not recorded |
 
 Not done yet:
@@ -176,7 +180,7 @@ Focus Garden is the flagship sample app for [agent-toolkit-for-android](https://
 - The `aat` command line supplies tool checks. For FG-08, aat ui-test was exercised and exposed verification gaps, including a toolkit defect. Garden interactions were subsequently verified through API 34 instrumented tests. In FG-14, aat inspect supplied static project facts and aat refine checked the story plan. See the [FG-08 verification record](docs/verification/FG-08-garden-polish-a11y.md).
 - A person decides what merges. Every PR that changes code, build files, CI or schemas carries a verification record. Nothing is reported as passed without its command and result.
 
-Toolkit revisions: the install recorded in [CLAUDE.md](CLAUDE.md) is revision `527d975` (version 0.1.0-alpha.1, plugin name `android-agent-toolkit`). FG-07, FG-08 and FG-14 were worked with a clone at `6126e97` (version 0.2.0-rc.1, plugin name `agent-toolkit-for-android`). The records of those steps name the revision they used. The toolkit is treated as a versioned dependency and is never edited from this repository. Toolkit defects found while building the app are written down for the toolkit maintainers, outside this repository.
+Toolkit revisions: the install recorded in [CLAUDE.md](CLAUDE.md) is revision `527d975` (version 0.1.0-alpha.1, plugin name `android-agent-toolkit`). FG-07 to FG-14 were worked with a clone at `6126e97` (version 0.2.0-rc.1, plugin name `agent-toolkit-for-android`); the install pin was not moved. The records of those steps name the revision they used. The toolkit is treated as a versioned dependency and is never edited from this repository. Toolkit defects found while building the app are written down for the toolkit maintainers, outside this repository.
 
 ## Branch flow
 
