@@ -108,15 +108,48 @@ Fix:
 | `FocusScreenLayoutTest` with the forced size host | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs it |
 | Visual evidence job 159072559142 of run 51474763855 | `visual-evidence` job | not run | Still in progress when this fix was pushed; its result was not checked |
 
+## CI on head f238780 (run 51478811702)
+
+Android CI run 51478811702 on head f238780 (`f238780cc6c524c16ccbf1fd2c9f4ecb430cdb71`), event `pull_request`, concluded success: `build` (job 159086111871), `emulator-launch` (job 159086111755, API 34) and `visual-evidence` (job 159086111545) all passed. Counts read from the `emulator-launch` job log (`gh api --allow-escape-sequences repos/synchz/focus-garden-android/actions/jobs/159086111755/logs`):
+
+| Check | Result |
+|---|---|
+| `:core:data:connectedDebugAndroidTest` | "Starting 94 tests on emulator-5554 - 14", "Finished 94 tests"; the Gradle invocation (`--continue`) ended "BUILD SUCCESSFUL in 4m 29s", so 0 failed |
+| `:app:connectedDebugAndroidTest` | "Starting 105 tests on emulator-5554 - 14", last progress line "Tests 103/105 completed. (0 skipped) (0 failed)", "Finished 105 tests", same BUILD SUCCESSFUL |
+| Process death smoke | "Process death smoke check passed (strict background kill scenario)." and "(force-stop scenario)." |
+| Release launch smoke | "OK: release launch smoke passed" |
+
+The log line "adb: device offline" appears only while the emulator booted (the runner's `sys.boot_completed` polling), before any test.
+
+Emulator gate run 51478811719 on the same head: job `scope` passed and job `emulator-gate` (API 26, 34, 36 matrix) was skipped, because this PR into `beta` changes no gate file. So the gate matrix has not run for FG-09.
+
+Toolkit used for this round: the plugin `agent-toolkit-for-android` from the local clone `/workspace/personal-repos/android-agent-toolkit/repo`, `git rev-parse HEAD` = `6126e977a1af71caa24653e8ae47a6ba87b6224d` (`6126e97`), version `0.2.0-rc.1` in its `.claude-plugin/plugin.json`.
+
+## PR #18 review fixes (B01, N01, N03)
+
+- B01 (countdown hidden at 200%): in portrait at 200% font scale the ring scrolls with the content and can sit below the visible part, so the pinned area showed "Session running" or "Paused" without the time. `FocusScreen` now tracks whether the ring's digits (`focus_remaining`) are entirely on screen (`onGloballyPositioned`: `boundsInRoot`, which the scroll viewport and the window clip, against the unclipped size). While a session is running or paused and they are not, the pinned status line shows a compact mm:ss copy (`FocusTestTags.PINNED_REMAINING`, `focus_pinned_remaining`) beside the status, or under it when the line is too narrow. It is not a live region and is read as the ring's words (changing at most once a minute). It cannot flicker: showing it only shrinks the viewport of digits that are already cut off, and hiding it (once they are fully in view) only grows the viewport. The ring's own `focus_remaining` text is unchanged, so the CI smoke scripts that read it are unaffected. Presets, tags and the pinned actions are unchanged; Start stays pinned.
+- N01: `FocusScreenLayoutTest.assertFullyVisibleWithoutScrolling` now takes the node's unclipped bounds (`positionInRoot` and `size`) and checks both axes against the window and the visible (clipped) pinned area.
+- N03: `ShareSummaryIntentTest` (new, `:app` instrumented, since `Intent` is a stub in JVM tests and CI runs instrumented tests only for `:app` and `:core:data`) checks that the chooser is `ACTION_CHOOSER` with the chooser title and wraps an `ACTION_SEND` of type `text/plain` with the summary as `EXTRA_TEXT` and the subject as `EXTRA_SUBJECT`, and no data URI, stream, URI grant or component. `ShareSummary` is now public for that test.
+- Tests added in `FocusScreenLayoutTest`: running and paused countdown visible without scrolling at 200% in `Portrait`, `Landscape`, `PhonePortrait` and `PhoneLandscape` (8 tests; each also checks the pinned copy is there exactly when the digits are cut off, that it is in the pinned area, not live and read as the ring's words, that status and Pause or Resume stay pinned, and that presets, tags and Cancel stay reachable), the pinned copy going once the ring is scrolled into view, no pinned copy when idle or completed, and no duplicate at normal font scale.
+- Files changed: `feature/focus/.../FocusScreen.kt`, `FocusTestTags.kt`; `feature/history/.../ShareSummary.kt`; `app/src/androidTest/.../FocusScreenLayoutTest.kt`, `ShareSummaryIntentTest.kt` (new); this record.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | "Architecture check passed." |
+| Unit tests, lint, instrumented test compilation, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | BUILD SUCCESSFUL. JVM tests: `:app` 21, `:core:data` 83, `:feature:focus` 79, `:feature:garden` 29, `:feature:history` 43, 0 failures, 0 skipped. Lint: `:feature:focus` and `:feature:history` no issues, `:app` 18 version notice warnings as before |
+| Script syntax | `bash -n .github/scripts/*.sh` | 0 | No script changed |
+| New and changed instrumented tests | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs them on the push |
+| Visual evidence of the pinned countdown | `visual-evidence` job | not run | Runs in CI on the push; no screenshot of the new line has been reviewed |
+
 ## Known limitations
 
-- The instrumented tests, including the 2 to 3 migration tests, have not run yet; they run in CI. Until then the migration is verified only by compilation, by Room's schema export and by reading.
+- The instrumented tests, including the 2 to 3 migration tests, ran in CI on head f238780 (run 51478811702, API 34: `:core:data` 94 and `:app` 105, 0 failed). The tests added for the PR #18 review fixes have not run yet. The emulator gate matrix (API 26, 34, 36) was skipped for this PR.
 - Not visually reviewed: the chip rows at 200% font scale and in landscape are covered by Compose tests (reachable, at least 48 dp), not by screenshots.
-- The share sheet itself (system UI) is not tested; the tests check the Share button reports a tap and the ViewModel builds the right summary. No physical device and no TalkBack run.
+- The share sheet itself (system UI) is not tested; the tests check the Share button reports a tap, the ViewModel builds the right summary and the chooser intent carries it (`ShareSummaryIntentTest`, not yet run). No physical device and no TalkBack run.
 - An active row with an unknown tag code is rewritten with code 1 (General) on its next change; completed rows are never rewritten.
 - The workstation's toolkit clone is at `6126e97`, not the `527d975` recorded in CLAUDE.md. Toolkit defects found are logged outside this repository.
 
 ## Verdict
 
-PASS at level 4 for the build, unit tests, lint and architecture check. NOT RUN for instrumented tests, the emulator gate and device checks.
+PASS at level 4 for the build, unit tests, lint and architecture check. Instrumented tests and the release launch smoke passed in CI on API 34 for head f238780; the tests added after it are NOT RUN until CI runs them. NOT RUN for the emulator gate matrix and device checks.
 Approved by: (maintainer)

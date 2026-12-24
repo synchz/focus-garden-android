@@ -13,8 +13,11 @@ import org.synchz.focusgarden.core.domain.HistorySummaryLabels
  * Sharing the History summary. The text is built on the device and handed to the system share
  * sheet with [Intent.ACTION_SEND]: the user picks the target app, and this app needs no permission,
  * no file and no network for it.
+ *
+ * Public so that the instrumented tests in `:app` (the only feature-facing instrumented tests CI
+ * runs) can check the intents; nothing else outside this module uses it.
  */
-internal object ShareSummary {
+object ShareSummary {
 
     const val MIME_TYPE = "text/plain"
 

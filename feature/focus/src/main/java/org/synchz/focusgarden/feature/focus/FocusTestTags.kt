@@ -16,6 +16,12 @@ object FocusTestTags {
     /** The mm:ss remaining time text. The CI smoke script reads it. */
     const val REMAINING = "focus_remaining"
 
+    /**
+     * The compact mm:ss copy of [REMAINING] in the pinned status line. Present only while a session
+     * is running or paused and the ring's digits are not entirely on screen.
+     */
+    const val PINNED_REMAINING = "focus_pinned_remaining"
+
     /** Text showing that a session is running or paused. */
     const val SESSION_STATUS = "focus_session_status"
 

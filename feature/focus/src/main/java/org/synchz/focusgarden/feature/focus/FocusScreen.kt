@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -106,6 +108,9 @@ fun FocusRoute(
  * line and the actions (Start, Pause, Resume, Done, Cancel) are pinned at the bottom, below content
  * that scrolls on its own, so the main action is visible without scrolling even at 200% font scale.
  * The presets, tags and controls wrap, so every control stays reachable at large font scales.
+ * While a session is running or paused and the ring's digits are not entirely on screen (the ring
+ * scrolled below the pinned area at 200% font scale), the pinned status line shows the remaining
+ * time as well, so it is visible without scrolling.
  *
  * The tag chips choose an optional label for the next session (General unless another is picked).
  * While a session is active they show its tag and are disabled, like the presets.
@@ -142,14 +147,22 @@ fun FocusScreen(
         (totalSeconds % SECONDS_PER_MINUTE).toInt(),
     )
     val ringDescription = ringDescription(state)
+    val active = state.status == FocusStatus.RUNNING || state.status == FocusStatus.PAUSED
     val live = liveStatusOf(state)
     val scrollState = rememberScrollState()
     val actionsScrollState = rememberScrollState()
 
+    // Are the ring's digits entirely on screen? At 200% font scale in portrait the ring can sit
+    // below the visible part of the scrolling content; the pinned status then shows the time too.
+    // The pinned copy appears only while the digits are cut off and goes once they are fully in
+    // view, so the two states cannot flip back and forth: showing it only shrinks the viewport of
+    // a ring that is already cut off, and hiding it only grows the viewport of one that fits.
+    var digitsFullyVisible by remember { mutableStateOf(true) }
+    val showPinnedCountdown = active && !digitsFullyVisible
+
     // Did this composition see a session run? A completion that is already there when the screen
     // first appears (restart, recreation) must not be celebrated again.
     var watchedSessionRun by remember { mutableStateOf(false) }
-    val active = state.status == FocusStatus.RUNNING || state.status == FocusStatus.PAUSED
     SideEffect { if (active) watchedSessionRun = true }
     val growth = rememberCelebrationGrowth(
         completionId = state.completionId,
@@ -205,7 +218,16 @@ fun FocusScreen(
                                 style = style.copy(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.testTag(FocusTestTags.REMAINING),
+                                modifier = Modifier
+                                    .testTag(FocusTestTags.REMAINING)
+                                    .onGloballyPositioned { coordinates ->
+                                        // boundsInRoot is clipped by the scroll viewport and the
+                                        // window; the size is not.
+                                        val shown = coordinates.boundsInRoot()
+                                        val full = coordinates.size
+                                        digitsFullyVisible = shown.width >= full.width - 1f &&
+                                            shown.height >= full.height - 1f
+                                    },
                             )
                         }
                     }
@@ -232,7 +254,12 @@ fun FocusScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                 ) {
-                    SessionStatus(state, live)
+                    SessionStatus(
+                        state = state,
+                        live = live,
+                        pinnedCountdown = if (showPinnedCountdown) remainingText else null,
+                        countdownDescription = ringDescription,
+                    )
                     CompletedMessage(state, live)
                     Controls(
                         state, onStartClicked, onPauseClicked, onResumeClicked,
@@ -444,20 +471,49 @@ internal fun FocusTag.labelRes(): Int = when (this) {
     FocusTag.CREATIVE -> R.string.focus_tag_creative
 }
 
+/**
+ * The pinned status line of a running or paused session. With [pinnedCountdown] (the ring's digits
+ * are cut off) it also shows the remaining time in mm:ss, beside the status or under it when the
+ * line is too narrow. That copy is not a live region, so a screen reader is not interrupted every
+ * second; it is read as [countdownDescription], the ring's words, which change at most once a minute.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SessionStatus(state: FocusUiState, live: LiveStatus) {
+private fun SessionStatus(
+    state: FocusUiState,
+    live: LiveStatus,
+    pinnedCountdown: String?,
+    countdownDescription: String,
+) {
     val text = when (state.status) {
         FocusStatus.RUNNING -> stringResource(R.string.focus_session_running)
         FocusStatus.PAUSED -> stringResource(R.string.focus_status_paused)
         else -> return
     }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier
-            .announced(live == LiveStatus.SESSION)
-            .testTag(FocusTestTags.SESSION_STATUS),
-    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier
+                .announced(live == LiveStatus.SESSION)
+                .testTag(FocusTestTags.SESSION_STATUS),
+        )
+        if (pinnedCountdown != null) {
+            Text(
+                text = pinnedCountdown,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .semantics { contentDescription = countdownDescription }
+                    .testTag(FocusTestTags.PINNED_REMAINING),
+            )
+        }
+    }
 }
 
 /** The sprout of a completed session. It sits with the scrolling content, under the ring in portrait. */
