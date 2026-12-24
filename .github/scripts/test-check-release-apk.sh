@@ -2,7 +2,8 @@
 # Tests check-release-apk.sh without Gradle or an SDK. Each case builds a fake app module (APK,
 # mapping.txt) and a fake aapt2 that prints a manifest dump, then expects pass or fail. The clean
 # dump is real aapt2 output (`aapt2 dump xmltree --file AndroidManifest.xml` of the FG-07 release
-# APK, testdata/release-manifest.xmltree.txt); each failing case plants one violation in it.
+# APK, refreshed for the FG-11 receiver and POST_NOTIFICATIONS, testdata/release-manifest.xmltree.txt);
+# each failing case plants one violation in it.
 # A failing case prints the errors it produced, so a case that fails for the wrong reason shows.
 set -euo pipefail
 

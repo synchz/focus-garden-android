@@ -30,6 +30,9 @@ ALLOWED_PERMISSIONS=(
   # for ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED) below API 33. Not a network or
   # user data permission.
   "org.synchz.focusgarden.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+  # FG-11: the opt-in local completion notification. Asked for at runtime on Android 13 and later
+  # only when the user turns the notification on. Not a network or user data permission.
+  "android.permission.POST_NOTIFICATIONS"
 )
 
 # "<element> <class> <required android:permission, or - for none>"
