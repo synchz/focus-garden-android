@@ -1,7 +1,7 @@
 # FG-14: README, documentation and CI screenshot showcase
 
 Date: 2026-12-24
-App commit: branch `feat/fg-14-readme-docs-showcase`, based on `beta` at 547ec88. The results below are for the tree committed in this PR.
+App commit: branch `feat/fg-14-readme-docs-showcase`, originally based on `beta` at 547ec88, later merged with `beta` up to 406fa62 (FG-13, FG-10 and FG-11). The results below are for the tree committed in this PR.
 Toolkit commit: clone at 6126e977a1af71caa24653e8ae47a6ba87b6224d (plugin `agent-toolkit-for-android`, version 0.2.0-rc.1). `android-agent-toolkit:android-select-architecture` loaded from a second clone, the 527d975 pin (see Known limitations).
 Claude Code version: not recorded (the `claude` CLI was not on PATH in the session).
 Claude model: claude-opus-5-5
@@ -59,7 +59,11 @@ Highest evidence level reached: 4 (Android build verified) for the local checks 
 
 These come from GitHub Actions and were read with `gh run view`. They were not run in this session.
 
-- Run 51468298309 (push to `beta`, 547ec88), success:
+- Run 51523463413 (Android CI, push to `beta`, 406fa62, after FG-13, FG-10 and FG-11 merged), success. Cited by README and CLAUDE.md after the `beta` merges:
+  - `build`: `Architecture check passed.`, `check-release-apk: all checks passed`.
+  - `emulator-launch` (API 34): JUnit XML of the `focus-garden-emulator-launch` artifact: `:app` tests="111" failures="0" errors="0" skipped="2" (the two `DemoScreenshotTest` cases, skipped without `fgScreenshots=true`; the Gradle log line reads `Finished 113 tests`), `:core:data` tests="85" failures="0" errors="0" skipped="0". `OK: release launch smoke passed`.
+  - `visual-evidence`: skipped (pull requests only).
+- Run 51468298309 (push to `beta`, 547ec88), success. Cited by the docs before the `beta` merges; kept as history:
   - `build`, including `check-release-apk: all checks passed`.
   - `emulator-launch` (API 34): `Finished 86 tests` (`:app`), `Finished 83 tests` (`:core:data`), `BUILD SUCCESSFUL`.
   - Release launch smoke: `OK: installed build is not debuggable`, Focus, Garden and History shown, no crash.
@@ -107,7 +111,7 @@ Not run:
   - The origin of `GardenScreenTest` (PR #12, extended in FG-08).
   - The scope of "every PR carries a record".
   - Which stories used `6126e97`.
-  - That `DemoScreenshotTest` is in PR #21, not on `beta`, and "(UTC)".
+  - That `DemoScreenshotTest` was in PR #21, not yet on `beta`, and "(UTC)". PR #21 has since merged into `beta` (182ee65).
   - The five excluded backup domains.
   - Nits: version file locations, "Unknown date", "compiler-enforced" and "after an update".
 - Not applied: the CI facts bullet in CLAUDE.md leaves out `visual-evidence`. This text was not changed in this PR.
@@ -117,9 +121,11 @@ Not run:
 - B01: README credited `aat ui-test` with gating the FG-08 Garden interactions. The FG-08 record shows exit 1, T05 failed and T07 a false success (a toolkit defect), with structural evidence only. Fixed: README now says aat ui-test was exercised and exposed verification gaps, that the Garden interactions were verified by the API 34 instrumented tests, and links the [FG-08 record](FG-08-garden-polish-a11y.md).
 - N01: README now says a session that runs out in the background is reconciled when the app returns to the foreground. Checked against the code: `FocusRoute` calls `FocusViewModel.onForegrounded()` on `Lifecycle.Event.ON_START`, which calls `FocusSessionRepository.completeIfExpired()` (after `retry()` if storage had failed); the repository records it only if it is not already recorded.
 - N02: "current `beta` head" became "verified `beta` revision".
-- N03: not done in this PR. The screenshots are refreshed from a CI run after PR #21 merges, so `docs/screenshots/` still shows the old summary without spaces.
+- N03: not done in this PR. PR #21 has since merged into `beta` (182ee65), but the screenshots have not been refreshed from a CI run, so `docs/screenshots/` still shows the old summary without spaces.
 - N04: fixed. `garden_summary_separator` is now the quoted value `", "`, which aapt2 keeps. There is only a default `values/strings.xml` in each module, so no translation had the same problem. Tests added: `StringResourceWhitespaceTest` (JVM, `:feature:garden`) fails on any unquoted string or plural item with leading or trailing whitespace and pins the separator; it failed with the old value (exit 1, both checks) and passes with the fix. `GardenScreenTest.populatedShowsPlantsAndOnlyPlantsAreTappable` now asserts the summary text ("In view: " and parts joined by ", "); it runs in CI only.
 - N05: `CONTRIBUTING.md` now states the one exception to "no trailers": commits made with Claude Code end with `Co-Authored-By: Claude <noreply@anthropic.com>`, which commits in this repository carry.
+
+- B02 (re-review of 79a50eb): README, CLAUDE.md and this record still called PR #21 open, named 547ec88 as the current `beta` head and described the navigation as a bar only. Fixed after checking `git log origin/beta` and `gh pr list`: FG-13 (#21), FG-10 (#17) and FG-11 (#19) are merged, and FG-09 (#18) and FG-12 (#20) are open. README now describes the bar below 600 dp and the rail from 600 dp, and cites the `beta` push run 51523463413 for 406fa62 (see CI evidence). Screenshot evidence is tied to its revision (`beta` at a54c140 plus PR #21). Local checks after this change: `check-architecture.sh` exit 0 (`Architecture check passed.`), `./gradlew --no-daemon testDebugUnitTest lintDebug` exit 0 (`BUILD SUCCESSFUL in 13s`, 244 actionable tasks, 5 executed and 239 up to date, as no code changed; the debug unit test results for the current inputs: 306 tests, 0 failures, 0 errors, 0 skipped), `bash -n .github/scripts/*.sh` exit 0. Documentation only.
 
 Local checks for the follow-up (JDK 17.0.21):
 
@@ -137,9 +143,9 @@ Not run locally: the instrumented tests (including the new `GardenScreenTest` as
 
 ## Known limitations
 
-- The docs describe `beta`. FG-09 to FG-13 (PRs #17 to #21) are open and not described.
+- The docs describe `beta`. This record was written when the branch was based on `beta` at 547ec88, when FG-09 to FG-13 were open; this statement was updated after the `beta` merges. FG-13 (#21, 182ee65), FG-10 (#17, 1b5d147) and FG-11 (#19, 406fa62) are merged into `beta`. FG-09 (#18) and FG-12 (#20) are still open and not described.
 - Two toolkit clones were loaded: 6126e97 and the 527d975 pin. CLAUDE.md names the `android-agent-toolkit:` plugin, so `android-select-architecture` ran from 527d975. The pin in CLAUDE.md was not moved.
-- The Garden screenshot shows the summary as "In view: 3 sprouts,7 saplings,5 mature trees", with no space after the commas, because aapt2 trimmed the unquoted separator. Fixed in the PR #23 follow-up (N04). The screenshot still shows the old text until it is refreshed from a CI run after PR #21 merges (N03).
+- The Garden screenshot shows the summary as "In view: 3 sprouts,7 saplings,5 mature trees", with no space after the commas, because aapt2 trimmed the unquoted separator. Fixed in the PR #23 follow-up (N04). PR #21 has since merged into `beta` (182ee65), but the screenshot has not been refreshed and still shows the old text until it is replaced from a CI run (N03).
 - The emulator gate has not run on API 26 and 36 since FG-06.
 
 ## Verdict

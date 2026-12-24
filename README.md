@@ -13,7 +13,7 @@ This README describes the `beta` branch. Work in open pull requests is not descr
 | Light | <img src="docs/screenshots/focus-idle-light.png" width="180" alt="Focus screen, light theme, idle with the 25 minute preset selected and 25:00 in the ring"> | <img src="docs/screenshots/focus-running-light.png" width="180" alt="Focus screen, light theme, a 25 minute session running at 17:42 with Pause and Cancel session"> | <img src="docs/screenshots/garden-light.png" width="180" alt="Garden screen, light theme, 15 plants grown, milestone card with Thriving Grove reached and a grid of plants"> | <img src="docs/screenshots/history-light.png" width="180" alt="History screen, light theme, 15 sessions and 7 h 50 min of focus, seven day bar chart and completed sessions"> |
 | Dark | <img src="docs/screenshots/focus-idle-dark.png" width="180" alt="Focus screen, dark theme, idle"> | <img src="docs/screenshots/focus-running-dark.png" width="180" alt="Focus screen, dark theme, session running at 17:42"> | <img src="docs/screenshots/garden-dark.png" width="180" alt="Garden screen, dark theme, 15 plants grown"> | <img src="docs/screenshots/history-dark.png" width="180" alt="History screen, dark theme, seven day chart"> |
 
-Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707), from [PR #21](https://github.com/synchz/focus-garden-android/pull/21) (FG-13). That PR is `beta` plus a screenshot test (`DemoScreenshotTest`) and its CI script, so the screens are the app that is on `beta`. The test and the script are part of that open PR, not of `beta`. Details:
+Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707), from [PR #21](https://github.com/synchz/focus-garden-android/pull/21) (FG-13). That run tested the PR before it merged: `beta` at `a54c140` (after FG-08) plus a screenshot test (`DemoScreenshotTest`) and its CI script, so the screens show the app as it was before FG-10 and FG-11 merged. PR #21 has since merged into `beta` (`182ee65`), so the test and its CI script are now on `beta`. The screenshots have not been refreshed since. Details:
 
 - The run built the pull request merge revision `4f5cbe8` (head `fcaf546` merged into `beta`).
 - Device: API 34 Google APIs emulator (`sdk_gphone64_x86_64`) in CI. Not a physical device.
@@ -48,7 +48,7 @@ Source: the `focus-garden-screenshots` artifact of [Android CI run 51458107707](
 
 ### Across the app
 
-- A Material 3 bottom navigation bar with Focus, Garden and History. Switching tabs never touches a running session. Back on Garden or History returns to Focus.
+- Adaptive navigation between Focus, Garden and History: a Material 3 bottom navigation bar below 600 dp of window width, and a navigation rail at the start edge from 600 dp (tablets, unfolded foldables, phones in landscape). Switching tabs never touches a running session. Back on Garden or History returns to Focus.
 - Fixed light and dark color schemes (no dynamic color), with contrast checked by a unit test.
 - When animations are switched off in the system settings, nothing animates.
 - Screen reader labels, headings and one announced status line. Touch targets are at least 48 dp. The layouts are built for 200% font scale (checked by Compose tests in CI, not by a person on a device).
@@ -86,7 +86,7 @@ graph TD
 
 | Module | Kind | Responsibility | May depend on |
 |---|---|---|---|
-| `:app` | Android application (Hilt, KSP) | Application class, single activity, bottom navigation, theme, Hilt bindings (`di/DataModule.kt`), Android clock, boot identity and zone providers, backup and offline policy | all five modules below |
+| `:app` | Android application (Hilt, KSP) | Application class, single activity, adaptive navigation (bar or rail), theme, Hilt bindings (`di/DataModule.kt`), Android clock, boot identity and zone providers, backup and offline policy | all five modules below |
 | `:feature:focus` | Android library (Compose, Hilt, KSP) | Focus screen, `FocusViewModel`, `FocusUiState` | `:core:domain` |
 | `:feature:garden` | Android library (Compose, Hilt, KSP) | Garden screen, plant art, plant detail, milestones, `GardenViewModel` | `:core:domain` |
 | `:feature:history` | Android library (Compose, Hilt, KSP) | History screen, chart, totals, session list, `HistoryViewModel` | `:core:domain` |
@@ -144,15 +144,15 @@ There is no signing key in the repository. The release build is unsigned. CI sig
 
 ## Verification status
 
-Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the verified `beta` revision (`547ec88`):
+Each step has a record in [docs/verification/](docs/verification/) that lists the commands, their results and what was not run. Summary for the verified `beta` revision (`406fa62`, after FG-13, FG-10 and FG-11 merged):
 
 | Check | Where | Result |
 |---|---|---|
-| Architecture check, unit tests, schema check, lint, debug and R8 release APKs, release APK check | CI `build`, [run 51468298309](https://github.com/synchz/focus-garden-android/actions/runs/51468298309) (push to `beta`, `547ec88`) | passed |
-| Instrumented tests on the API 34 emulator: 86 in `:app`, 83 in `:core:data` | CI `emulator-launch`, same run | passed |
+| Architecture check, unit tests, schema check, lint, debug and R8 release APKs, release APK check | CI `build`, [run 51523463413](https://github.com/synchz/focus-garden-android/actions/runs/51523463413) (push to `beta`, `406fa62`) | passed |
+| Instrumented tests on the API 34 emulator: 111 in `:app` (2 skipped: `DemoScreenshotTest`, which runs only with `fgScreenshots=true`), 85 in `:core:data` | CI `emulator-launch`, same run | passed, 0 failures and 0 errors |
 | Launch smoke, process death smokes and release launch smoke on the API 34 emulator | CI `emulator-launch`, same run | passed |
-| Emulator gate on API 26, 34 and 36 | [run 50745932073](https://github.com/synchz/focus-garden-android/actions/runs/50745932073), on the FG-06 head `6f0455d` ([PR #12](https://github.com/synchz/focus-garden-android/pull/12)) | passed on FG-06 (see the [FG-14 record](docs/verification/FG-14-readme-docs-showcase.md)). Not run since: the later merges into `beta` (FG-07, FG-08 and docs and config PRs) did not change the gate files, so the gate did not run on them. It runs again on the next pull request into `develop` |
-| Light and dark screenshots on the API 34 emulator | [run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707) ([PR #21](https://github.com/synchz/focus-garden-android/pull/21)) | captured and checked (see [Screenshots](#screenshots)) |
+| Emulator gate on API 26, 34 and 36 | [run 50745932073](https://github.com/synchz/focus-garden-android/actions/runs/50745932073), on the FG-06 head `6f0455d` ([PR #12](https://github.com/synchz/focus-garden-android/pull/12)) | passed on FG-06 (see the [FG-14 record](docs/verification/FG-14-readme-docs-showcase.md)). Not run since: the later merges into `beta` (FG-07, FG-08, FG-13, FG-10, FG-11 and docs and config PRs) did not change the gate files, so the gate did not run on them. It runs again on the next pull request into `develop` |
+| Light and dark screenshots on the API 34 emulator | [run 51458107707](https://github.com/synchz/focus-garden-android/actions/runs/51458107707) ([PR #21](https://github.com/synchz/focus-garden-android/pull/21), on `beta` at `a54c140`, before FG-10 and FG-11) | captured and checked (see [Screenshots](#screenshots)) |
 | Physical device | Maintainer report of 2026-12-07 ([record](docs/verification/physical-device-check-2026-12-07.md)) | reported working. That build came before the Garden and History screens, and the phone model and per-check results were not recorded |
 
 Not done yet:
