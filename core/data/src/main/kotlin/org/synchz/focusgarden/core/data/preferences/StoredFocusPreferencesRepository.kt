@@ -4,6 +4,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,8 @@ import org.synchz.focusgarden.core.domain.RepositoryResult
  *
  * Writes run one at a time under a mutex, after the first read, on [ioDispatcher]. The new value is
  * published only after the store confirmed it, so a failed write leaves [preferences] unchanged and
- * returns [RepositoryResult.Failed].
+ * returns [RepositoryResult.Failed]. Once a write has started, the write and the publish run to the
+ * end even if the caller is cancelled, so [preferences] always matches what was stored.
  */
 internal class StoredFocusPreferencesRepository(
     private val store: BooleanStore,
@@ -61,16 +63,20 @@ internal class StoredFocusPreferencesRepository(
     ): RepositoryResult<Unit> {
         loaded.await()
         return mutex.withLock {
-            val stored = try {
-                withContext(ioDispatcher) { store.write(key, value) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return@withLock RepositoryResult.Failed(RepositoryError(e.message ?: e.javaClass.simpleName))
+            // Write and publish are one step that cancellation cannot split: a caller cancelled
+            // after the store committed would otherwise leave the old value published in-process.
+            withContext(NonCancellable) {
+                val stored = try {
+                    withContext(ioDispatcher) { store.write(key, value) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withContext RepositoryResult.Failed(RepositoryError(e.message ?: e.javaClass.simpleName))
+                }
+                if (!stored) return@withContext RepositoryResult.Failed(RepositoryError("preference not stored"))
+                state.value = change(state.value ?: FocusPreferences())
+                RepositoryResult.Success(Unit)
             }
-            if (!stored) return@withLock RepositoryResult.Failed(RepositoryError("preference not stored"))
-            state.value = change(state.value ?: FocusPreferences())
-            RepositoryResult.Success(Unit)
         }
     }
 

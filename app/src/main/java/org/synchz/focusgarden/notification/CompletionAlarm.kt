@@ -54,7 +54,6 @@ class CompletionAlarmCoordinator @Inject constructor(
     private val repository: FocusSessionRepository,
     private val preferences: FocusPreferencesRepository,
     private val scheduler: CompletionAlarmScheduler,
-    private val poster: CompletionNotificationPoster,
     private val visibility: AppVisibility,
     private val notifier: CompletionNotifier,
     private val log: DiagnosticsLog,
@@ -74,10 +73,12 @@ class CompletionAlarmCoordinator @Inject constructor(
                 // The first ready snapshot holds what was stored before this process: not new.
                 .drop(1)
                 .filterNotNull()
-                .collect { notifier.dispatch(it, appVisible = visibility.visible.value) }
+                .collect { notifier.dispatch(it) }
         }
         scope.launch {
-            visibility.visible.filter { it }.collect { guarded("cancel_notification") { poster.cancel() } }
+            // Through the notifier, under its lock, so it cannot slip between a dispatch's
+            // visibility check and its post.
+            visibility.visible.filter { it }.collect { guarded("cancel_notification") { notifier.cancelShown() } }
         }
     }
 
@@ -108,12 +109,11 @@ class CompletionAlarmCoordinator @Inject constructor(
 class CompletionAlarmHandler @Inject constructor(
     private val repository: FocusSessionRepository,
     private val notifier: CompletionNotifier,
-    private val visibility: AppVisibility,
 ) {
     suspend fun onAlarm(): DispatchOutcome {
         val recorded = repository.completeIfExpired().getOrNull()
         val completion = recorded ?: repository.state.value.unacknowledgedCompletion
-        return notifier.dispatch(completion, appVisible = visibility.visible.value)
+        return notifier.dispatch(completion)
     }
 }
 

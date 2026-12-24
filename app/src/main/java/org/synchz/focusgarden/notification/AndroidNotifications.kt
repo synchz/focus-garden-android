@@ -119,9 +119,11 @@ class SharedPreferencesNotificationLedger @Inject constructor(
     // commit, not apply: the next receiver may run in a new process right after this one ends.
     // Called on the application scope (an IO thread), never on the main thread.
     @SuppressLint("ApplySharedPref", "UseKtx")
-    override fun markHandled(id: Long) {
+    // The notifier calls this before posting and does not post when it returns false.
+    override fun markHandled(id: Long): Boolean {
         val stored = prefs.edit().putLong(KEY_LAST_HANDLED, maxOf(id, lastHandledId())).commit()
         if (!stored) log.event("event=notification_ledger outcome=not_stored")
+        return stored
     }
 
     private companion object {

@@ -16,36 +16,58 @@ internal class FakeGate(var allowed: Boolean = true, var throwing: RuntimeExcept
     var queries = 0
         private set
 
+    /** Runs inside every query, for interleavings. */
+    var onQuery: () -> Unit = {}
+
     override fun canPost(): Boolean {
         queries++
+        onQuery()
         throwing?.let { throw it }
         return allowed
     }
 }
 
-internal class FakePoster(var throwOnPost: RuntimeException? = null) : CompletionNotificationPoster {
+internal class FakePoster(var throwOnPost: Throwable? = null) : CompletionNotificationPoster {
     val posted = mutableListOf<CompletedSession>()
     var cancels = 0
         private set
 
+    /** Whether a notification is on screen now: set by a post, cleared by a cancel. */
+    var showing = false
+        private set
+
+    /** Runs at the start of every post, before it can throw, for interleavings. */
+    var onPost: () -> Unit = {}
+
     override fun post(completion: CompletedSession) {
+        onPost()
         throwOnPost?.let { throw it }
         posted += completion
+        showing = true
     }
 
     override fun cancel() {
         cancels++
+        showing = false
     }
 }
 
+/** Stands for the stored file: a second notifier on the same ledger stands for the next process. */
 internal class FakeLedger(var last: Long = 0L) : NotificationLedger {
     val marked = mutableListOf<Long>()
 
+    /** When true the mark does not reach storage and [markHandled] returns false. */
+    var failMarks = false
+    var throwOnMark: RuntimeException? = null
+
     override fun lastHandledId(): Long = last
 
-    override fun markHandled(id: Long) {
+    override fun markHandled(id: Long): Boolean {
+        throwOnMark?.let { throw it }
+        if (failMarks) return false
         marked += id
         last = maxOf(last, id)
+        return true
     }
 }
 

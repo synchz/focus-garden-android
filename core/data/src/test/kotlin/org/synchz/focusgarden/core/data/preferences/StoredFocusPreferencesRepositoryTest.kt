@@ -2,6 +2,7 @@ package org.synchz.focusgarden.core.data.preferences
 
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -28,6 +29,7 @@ class StoredFocusPreferencesRepositoryTest {
         var failWrites = false
         var throwOnWrite: Throwable? = null
         var throwOnRead: RuntimeException? = null
+        var onWrite: () -> Unit = {}
 
         override fun read(key: String): Boolean? {
             log += "read:$key"
@@ -40,6 +42,7 @@ class StoredFocusPreferencesRepositoryTest {
             throwOnWrite?.let { throw it }
             if (failWrites) return false
             values[key] = value
+            onWrite()
             return true
         }
     }
@@ -176,5 +179,26 @@ class StoredFocusPreferencesRepositoryTest {
         val second = repository()
         runCurrent()
         assertEquals(FocusPreferences(), second.preferences.value)
+    }
+
+    @Test
+    fun cancellationDuringAStoredWriteStillPublishesTheStoredValue() = runTest {
+        // B02: the caller is cancelled after the store committed. The in-process value must still
+        // match the store, or turned off notifications would stay on until the next process.
+        store.values[KEY_COMPLETION_NOTIFICATION] = true
+        val repo = repository()
+        runCurrent()
+        assertEquals(true, repo.preferences.value?.completionNotificationEnabled)
+        lateinit var caller: Job
+        store.onWrite = { caller.cancel() }
+        caller = launch { repo.setCompletionNotificationEnabled(false) }
+        advanceUntilIdle()
+        assertTrue(caller.isCancelled)
+        assertEquals(false, store.values[KEY_COMPLETION_NOTIFICATION])
+        assertEquals(false, repo.preferences.value?.completionNotificationEnabled)
+        // The lock was released: the next write goes through.
+        store.onWrite = {}
+        assertEquals(RepositoryResult.Success(Unit), repo.setHapticsEnabled(false))
+        assertEquals(FocusPreferences(hapticsEnabled = false, completionNotificationEnabled = false), repo.preferences.value)
     }
 }

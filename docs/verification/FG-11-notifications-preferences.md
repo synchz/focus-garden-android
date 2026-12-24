@@ -152,3 +152,37 @@ Fix: `Header` in `FocusScreen.kt` gives the `IconButton` `Modifier.size(FocusSpa
 | Unit tests, lint, androidTest compile, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | `BUILD SUCCESSFUL in 1m 33s` |
 
 Not run: `connectedDebugAndroidTest`, including `FocusPreferencesTest`, because local emulators are not allowed. The fixed test runs again in CI on the push.
+
+## Fix: PR #19 review findings B01, B02, B03
+
+On head `23b6a5f` (CI green).
+
+- B01 (High), a notification left over a visible app. Root cause: `CompletionAlarmCoordinator` and `CompletionAlarmHandler` read visibility before calling `CompletionNotifier.dispatch`, so before its mutex and the wait for the preferences. The coordinator's cancel on "app became visible" called `poster.cancel()` outside that mutex. So the cancel could run while a dispatch waited, and the dispatch then posted with its old "hidden" reading. Fix: `CompletionNotifier` reads `AppVisibility` itself, under its mutex: first, again after the preferences and permission checks, and right before the post. If the app came to the front during the post, it removes the notification. The coordinator now cancels through `CompletionNotifier.cancelShown()`, which takes the same mutex, so a cancel waits for a dispatch in progress. `dispatch` no longer takes an `appVisible` argument. `CompletionAlarmHandler` no longer takes `AppVisibility`, and the coordinator no longer takes the poster.
+- B02 (High), `StoredFocusPreferencesRepository`: a caller cancelled after `store.write` succeeded made `withContext(ioDispatcher)` throw on return, so the new value was stored but not published. Turned-off notifications stayed on in the process. Fix: once a write starts under the mutex, the write and the publish run in `withContext(NonCancellable)`, so `preferences` always matches what was stored. Waiting for the first read and for the lock can still be cancelled.
+- B03 (Medium), durable dedup: the ledger mark was stored after the post, so a crash in between could post the same completion again. Fix: `NotificationLedger.markHandled` returns whether the mark reached storage (`SharedPreferencesNotificationLedger` returns its `commit()` result). `CompletionNotifier` stores the mark before posting. If the mark is not stored or throws, it does not post and returns the new outcome `DispatchOutcome.NOT_RECORDED` (logged as `outcome=not_recorded`). The completion is still shown in the app. Outcomes that do not post are unchanged.
+
+Tests added (JVM):
+
+- `CompletionNotifierTest`:
+  - `aCancelThatArrivesWhileThePostWaitsLeavesNoNotificationOverAVisibleApp`: the exact interleaving. The cancel waits for the dispatch, no post, and nothing is left showing.
+  - `visibilityIsCheckedAgainAfterThePermissionCheck`
+  - `anAppThatBecomesVisibleDuringThePostHasTheNotificationRemoved`
+  - `theMarkIsStoredBeforeThePost`
+  - `aRestartAfterTheMarkWasStoredDoesNotPostAgain`: the process dies while posting, and a new notifier on the same ledger does not post.
+  - `aMarkThatIsNotStoredPostsNothing`
+  - `aMarkThatThrowsPostsNothing`
+  - `aMarkThatIsNotStoredDoesNotChangeANonPostingOutcome`
+- `CompletionAlarmTest.theAppComingToTheFrontWhileADispatchWaitsLeavesNoNotification`: B01 end to end through the coordinator.
+- `StoredFocusPreferencesRepositoryTest.cancellationDuringAStoredWriteStillPublishesTheStoredValue`: B02. On the old code it failed with `expected:<false> but was:<true>`, then it passed after the fix.
+
+The existing notifier and alarm tests now set `FakeVisibility` instead of passing `appVisible`. `FakePoster` tracks `showing`, and `FakeLedger` can fail or throw.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| B02 test before the fix | `./gradlew --no-daemon -q :core:data:testDebugUnitTest --tests '*StoredFocusPreferencesRepositoryTest'` | non-zero (build failed) | `13 tests completed, 1 failed` (the new test) |
+| Mutation check B01 and B03: cancel outside the lock, no visibility rechecks, no fail-closed check | `./gradlew --no-daemon -q :app:testDebugUnitTest --tests '*notification*'` | non-zero (build failed) | `41 tests completed, 6 failed`: the 4 B01 tests and the 2 fail-closed tests. File restored |
+| Mutation check B03: mark after the post (the old order) | same | non-zero (build failed) | `41 tests completed, 4 failed`: `theMarkIsStoredBeforeThePost`, `aRestartAfterTheMarkWasStoredDoesNotPostAgain` and the 2 fail-closed tests. File restored |
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | `Architecture check passed.` |
+| Unit tests, lint, androidTest compile, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | `BUILD SUCCESSFUL in 51s`. JUnit XML: 294 tests, 0 failures, 0 errors, 0 skipped (`CompletionNotifierTest` 24, `CompletionAlarmTest` 17, `StoredFocusPreferencesRepositoryTest` 13). Lint: `:app` 0 errors, 18 warnings (unchanged); other modules `No issues found.` |
+
+Not run: `connectedDebugAndroidTest` and the emulator gate, because local emulators are not allowed; CI runs them. No real notification, cancel race or process death was observed on a device. The race tests use fakes and test dispatchers only.

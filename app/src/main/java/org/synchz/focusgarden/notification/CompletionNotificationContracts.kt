@@ -24,7 +24,8 @@ interface CompletionNotificationPoster {
 interface NotificationLedger {
     fun lastHandledId(): Long
 
-    fun markHandled(id: Long)
+    /** Stores [id] durably. Returns false when the mark did not reach storage. */
+    fun markHandled(id: Long): Boolean
 }
 
 /** Schedules the wake-up at a session deadline, on the elapsed realtime clock. */
