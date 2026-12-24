@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -69,10 +70,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.time.format.TextStyle
-import java.util.Locale
 import org.synchz.focusgarden.core.domain.DailyFocusBucket
 import org.synchz.focusgarden.core.domain.FocusStreaks
 import org.synchz.focusgarden.core.domain.FocusTag
@@ -286,7 +283,7 @@ private fun Loaded(
                 )
             }
         }
-        item(key = "lifetime") { LifetimeTotals(state, itemModifier) }
+        item(key = "lifetime") { LifetimeTotals(state, formats, itemModifier) }
         if (state is HistoryUiState.Ready.Populated) {
             item(key = "streaks") { Streaks(state.streaks, itemModifier) }
         }
@@ -360,7 +357,7 @@ private fun Notice(text: String, tag: String, modifier: Modifier) {
 }
 
 @Composable
-private fun LifetimeTotals(state: HistoryUiState.Ready, modifier: Modifier) {
+private fun LifetimeTotals(state: HistoryUiState.Ready, formats: HistoryFormats, modifier: Modifier) {
     Card(modifier = modifier) {
         Column(
             modifier = Modifier.padding(HistorySpacing.md),
@@ -374,7 +371,7 @@ private fun LifetimeTotals(state: HistoryUiState.Ready, modifier: Modifier) {
             Row(horizontalArrangement = Arrangement.spacedBy(HistorySpacing.md)) {
                 Stat(
                     label = stringResource(R.string.history_lifetime_sessions_label),
-                    value = state.lifetimeCompletedCount.toString(),
+                    value = formats.count(state.lifetimeCompletedCount),
                     spokenValue = pluralStringResource(
                         R.plurals.history_session_count,
                         state.lifetimeCompletedCount,
@@ -616,14 +613,15 @@ private fun WeekChart(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() },
             )
+            val weekSessions = pluralStringResource(R.plurals.history_session_count, weekCount, weekCount)
+            // Shown with "h" and "min", spoken with whole words.
+            val spokenSummary = stringResource(R.string.history_chart_summary, spokenDuration(weekMillis), weekSessions)
             Text(
-                text = stringResource(
-                    R.string.history_chart_summary,
-                    durationText(weekMillis),
-                    pluralStringResource(R.plurals.history_session_count, weekCount, weekCount),
-                ),
+                text = stringResource(R.string.history_chart_summary, durationText(weekMillis), weekSessions),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(HistoryTestTags.CHART_SUMMARY),
+                modifier = Modifier
+                    .semantics { contentDescription = spokenSummary }
+                    .testTag(HistoryTestTags.CHART_SUMMARY),
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(HistorySpacing.xs),
@@ -637,11 +635,8 @@ private fun WeekChart(
                         day = day,
                         fraction = fractions[index],
                         isToday = day.date == today,
-                        dayName = day.date.dayOfWeek.getDisplayName(
-                            if (narrowNames) TextStyle.NARROW_STANDALONE else TextStyle.SHORT_STANDALONE,
-                            formats.locale,
-                        ),
-                        spokenDate = formats.fullDate.format(day.date),
+                        dayName = formats.dayName(day.date, narrowNames),
+                        spokenDate = formats.spokenDate(day.date),
                         reduceMotion = reduceMotion,
                         modifier = Modifier.weight(1f),
                     )
@@ -673,7 +668,9 @@ private fun DayBar(
     } else {
         HistorySpacing.zeroBarHeight
     }
-    val height by animateDpAsState(
+    // Read in the layout phase (see animatedHeight), so the 400 ms animation re-lays out the bar
+    // each frame without recomposing DayBar.
+    val height = animateDpAsState(
         targetValue = target,
         animationSpec = if (reduceMotion) snap() else tween(BAR_ANIMATION_MILLIS),
         label = "bar-height",
@@ -703,9 +700,10 @@ private fun DayBar(
                 modifier = Modifier
                     .widthIn(max = HistorySpacing.barMaxWidth)
                     .fillMaxWidth()
-                    .height(height)
+                    .animatedHeight { height.value }
                     .clip(RoundedCornerShape(topStart = HistorySpacing.xs, topEnd = HistorySpacing.xs))
-                    .background(barColor),
+                    .background(barColor)
+                    .testTag(HistoryTestTags.barFill(day.date)),
             )
         }
         Text(
@@ -761,14 +759,20 @@ private fun SessionRow(row: HistorySessionRow, formats: HistoryFormats, modifier
             modifier = Modifier.padding(HistorySpacing.md),
             verticalArrangement = Arrangement.spacedBy(HistorySpacing.xs),
         ) {
+            // The card merges its children, and TalkBack prefers descriptions over text, so the
+            // date also carries one: otherwise only the spoken duration below would be read.
+            val recorded = recordedText(row.recordedDate, row.recordedTime, formats)
             Text(
-                text = recordedText(row.recordedDate, row.recordedTime, formats),
+                text = recorded,
                 style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { contentDescription = recorded },
             )
+            val spokenFocus = stringResource(R.string.history_session_duration, spokenDuration(row.focusedMillis))
             Text(
                 text = stringResource(R.string.history_session_duration, durationText(row.focusedMillis)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { contentDescription = spokenFocus },
             )
             Text(
                 text = stringResource(R.string.history_session_tag, stringResource(row.tag.labelRes())),
@@ -782,12 +786,8 @@ private fun SessionRow(row: HistorySessionRow, formats: HistoryFormats, modifier
 @Composable
 private fun recordedText(date: LocalDate?, time: LocalTime?, formats: HistoryFormats): String = when {
     date == null -> stringResource(R.string.history_unknown_date)
-    time == null -> formats.mediumDate.format(date)
-    else -> stringResource(
-        R.string.history_session_date_time,
-        formats.mediumDate.format(date),
-        formats.shortTime.format(time),
-    )
+    time == null -> formats.rowDate(date)
+    else -> stringResource(R.string.history_session_date_time, formats.rowDate(date), formats.rowTime(time))
 }
 
 @Composable
@@ -810,13 +810,6 @@ private fun spokenDuration(millis: Long): String {
     } else {
         stringResource(R.string.history_spoken_hours_minutes, spokenHours, spokenMinutes)
     }
-}
-
-/** Locale-aware formats, built once per locale. */
-private class HistoryFormats(val locale: Locale) {
-    val mediumDate: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
-    val fullDate: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)
-    val shortTime: DateTimeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
 }
 
 @Preview(name = "History, populated")
@@ -870,4 +863,14 @@ private fun EmptyPreview() {
             reduceMotion = true,
         )
     }
+}
+
+/**
+ * A fixed height that is read only when the bar is laid out, so an animated height does not
+ * recompose the composable that owns it. Clamped to the incoming constraints.
+ */
+private fun Modifier.animatedHeight(height: () -> Dp): Modifier = layout { measurable, constraints ->
+    val px = height().roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+    val placeable = measurable.measure(constraints.copy(minHeight = px, maxHeight = px))
+    layout(placeable.width, px) { placeable.place(0, 0) }
 }

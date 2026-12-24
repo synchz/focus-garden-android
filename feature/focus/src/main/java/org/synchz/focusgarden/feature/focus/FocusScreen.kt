@@ -518,6 +518,7 @@ private fun PresetRow(state: FocusUiState, onPresetSelected: (FocusPreset) -> Un
         state.presets.forEach { preset ->
             PresetChip(
                 label = stringResource(R.string.focus_preset_minutes, preset.minutes),
+                spokenLabel = pluralStringResource(R.plurals.focus_spoken_minutes, preset.minutes, preset.minutes),
                 selected = preset == state.selectedPreset,
                 enabled = state.canStart,
                 onClick = { onPresetSelected(preset) },
@@ -551,6 +552,7 @@ private fun TagRow(state: FocusUiState, onTagSelected: (FocusTag) -> Unit) {
         state.tags.forEach { tag ->
             PresetChip(
                 label = stringResource(tag.labelRes()),
+                spokenLabel = stringResource(tag.labelRes()),
                 selected = tag == state.selectedTag,
                 enabled = state.canStart,
                 onClick = { onTagSelected(tag) },

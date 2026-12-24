@@ -85,6 +85,8 @@ class FocusScreenAccessibilityTest {
         selected.assertIsSelected()
         selected.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         selected.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        // The chip shows "25 min"; TalkBack reads the whole word.
+        selected.assert(hasContentDescription("25 minutes"))
         val other = composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15))
         other.assertIsNotSelected()
         other.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))

@@ -3,8 +3,8 @@ package org.synchz.focusgarden.feature.focus
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -92,13 +93,19 @@ internal fun Sprout(
             .size(size)
             .semantics { this[FocusSemanticsKeys.CelebrationGrowth] = growth() },
     ) {
-        Canvas(modifier = Modifier.size(size)) {
-            drawSprout(growth().coerceIn(0f, 1f), stemColor, leafColor)
-        }
+        // Two leaf paths cached per size and rewound each frame, so the growth animation
+        // allocates no path while it plays.
+        Spacer(
+            modifier = Modifier.size(size).drawWithCache {
+                val left = Path()
+                val right = Path()
+                onDrawBehind { drawSprout(growth().coerceIn(0f, 1f), stemColor, leafColor, left, right) }
+            },
+        )
     }
 }
 
-private fun DrawScope.drawSprout(growth: Float, stemColor: Color, leafColor: Color) {
+private fun DrawScope.drawSprout(growth: Float, stemColor: Color, leafColor: Color, left: Path, right: Path) {
     val w = size.width
     val h = size.height
     val cx = w / 2f
@@ -122,13 +129,15 @@ private fun DrawScope.drawSprout(growth: Float, stemColor: Color, leafColor: Col
     val baseY = topY + h * 0.12f * growth
     val reach = w * 0.38f * growth
     val rise = h * 0.3f * growth
-    val left = Path().apply {
+    left.rewind()
+    left.apply {
         moveTo(cx, baseY)
         cubicTo(cx - reach * 0.9f, baseY, cx - reach, baseY - rise * 0.8f, cx - reach, baseY - rise)
         cubicTo(cx - reach * 0.35f, baseY - rise, cx, baseY - rise * 0.6f, cx, baseY)
         close()
     }
-    val right = Path().apply {
+    right.rewind()
+    right.apply {
         moveTo(cx, baseY)
         cubicTo(cx + reach * 0.9f, baseY, cx + reach, baseY - rise * 0.8f, cx + reach, baseY - rise)
         cubicTo(cx + reach * 0.35f, baseY - rise, cx, baseY - rise * 0.6f, cx, baseY)
