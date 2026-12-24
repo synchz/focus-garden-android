@@ -6,7 +6,7 @@ Toolkit commit: clone at 6126e977a1af71caa24653e8ae47a6ba87b6224d (plugin `agent
 Claude Code version: not recorded (the `claude` CLI was not on PATH in the session).
 Claude model: claude-opus-5-5
 
-No Kotlin source, resource, build file, CI workflow or schema changed. The PR changes Markdown and adds the CI screenshots, which are binary files. That is why it has a record.
+The original FG-14 documentation and screenshot work changed Markdown and added binary screenshots. The PR #23 review follow-up additionally changed one Garden string resource and added or updated tests to prevent and verify the whitespace regression.
 
 ## Capability invoked
 
