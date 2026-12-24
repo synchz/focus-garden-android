@@ -46,6 +46,9 @@ jobs:
       - name: Test the release APK check
         run: .github/scripts/test-check-release-apk.sh
 
+      - name: Test the process death smoke dialog handling
+        run: .github/scripts/test-process-death-smoke.sh
+
       - name: Unit tests
         # :core:data is an Android library, so its unit tests run in testDebugUnitTest.
         run: ./gradlew :core:domain:test testDebugUnitTest

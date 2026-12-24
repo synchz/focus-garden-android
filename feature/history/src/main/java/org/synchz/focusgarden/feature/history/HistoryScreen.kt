@@ -439,7 +439,8 @@ private fun DayBar(
                     .fillMaxWidth()
                     .animatedHeight { height.value }
                     .clip(RoundedCornerShape(topStart = HistorySpacing.xs, topEnd = HistorySpacing.xs))
-                    .background(barColor),
+                    .background(barColor)
+                    .testTag(HistoryTestTags.barFill(day.date)),
             )
         }
         Text(

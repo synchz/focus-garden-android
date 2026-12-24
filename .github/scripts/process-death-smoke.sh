@@ -16,8 +16,10 @@
 # and the remaining time (resource id focus_remaining, text mm:ss) is not higher than before the
 # kill and dropped by no more than the measured wall time between the two reads plus 5 seconds.
 #
-# An ANR or crash dialog of another package (for example the launcher) is closed and the dump taken
-# again; one of this app fails the check.
+# An ANR or crash dialog is saved as evidence (UI dump and screenshot). It is closed and the dump taken
+# again only when both 'dumpsys window' and the dialog title positively name another package (for
+# example the launcher). One of this app fails the check, and so does one whose owner is unknown or
+# contradictory, or when 'dumpsys window' fails.
 #
 # Controls are found with `uiautomator dump`. The app sets testTagsAsResourceId on the Compose root
 # and on the cancel dialog (its own window), so each test tag shows up as a resource-id. Taps use the
@@ -73,31 +75,72 @@ dump_raw() {
   fail "uiautomator dump failed after 5 attempts"
 }
 
+# Prints the app name that an ANR or crash dialog title names ("X isn't responding", "X keeps
+# stopping", "X has stopped"), or nothing when the title is missing or has another form.
+dialog_title_app() {
+  printf '%s\n' "$1" | sed -n -E \
+    -e "s/^(.+) (isn't|isn’t) responding$/\\1/p" \
+    -e 's/^(.+) (keeps stopping|has stopped)$/\1/p' | head -1
+}
+
+# Decides who owns the ANR or crash dialog in dump $1. Sets DIALOG_FOCUS (the mCurrentFocus lines),
+# DIALOG_PKG, DIALOG_TITLE, DIALOG_TITLE_APP and DIALOG_VERDICT, one of:
+#   other    both the focused window (dumpsys window) and the dialog title positively name a
+#            package or app that is not this one: the dialog may be closed
+#   own      either source names this app: an app fault
+#   unknown  'dumpsys window' failed or printed no focus, or the package or the title is missing,
+#            unrecognized or contradictory: ownership is not proven, so the dialog is not closed
+classify_dialog() {
+  local dump="$1" out pkgs count
+  DIALOG_FOCUS="" DIALOG_PKG="" DIALOG_TITLE="" DIALOG_TITLE_APP="" DIALOG_VERDICT=unknown
+  DIALOG_TITLE="$(node_text "$dump" android:id/alertTitle)"
+  DIALOG_TITLE_APP="$(dialog_title_app "$DIALOG_TITLE")"
+  if ! out="$(adb shell dumpsys window 2>&1)"; then
+    DIALOG_FOCUS="dumpsys window failed: $(printf '%s' "$out" | tr -d '\r' | head -3 | tr '\n' ' ')"
+    return 0
+  fi
+  DIALOG_FOCUS="$(printf '%s\n' "$out" | tr -d '\r' | grep mCurrentFocus | sed 's/^ *//' | tr '\n' ' ' || true)"
+  pkgs="$(printf '%s\n' "$out" | tr -d '\r' | grep mCurrentFocus \
+    | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | sort -u || true)"
+  count="$(printf '%s' "$pkgs" | grep -c . || true)"
+  [ "$count" -eq 1 ] && DIALOG_PKG="$pkgs"
+  if [ "$DIALOG_PKG" = "$PACKAGE" ] || [ "$DIALOG_TITLE_APP" = "$APP_LABEL" ] \
+    || printf '%s\n' "$pkgs" | grep -qxF "$PACKAGE" || [[ "$DIALOG_TITLE" == "$APP_LABEL"* ]]; then
+    DIALOG_VERDICT=own
+  elif [ -n "$DIALOG_PKG" ] && [ -n "$DIALOG_TITLE_APP" ]; then
+    DIALOG_VERDICT=other
+  fi
+}
+
 # Writes a UI dump to $1. uiautomator dumps only the focused window, so when another package's ANR
 # or crash dialog (android:id/aerr_close) covers the app the dump holds only that dialog. In run
 # 51457344899 (API 34) "Pixel Launcher isn't responding" covered the idle Focus screen right after
-# launch. Such a dialog is saved, logged, closed with "Close app" and the dump is taken again (same
-# handling as emulator-gate-flow.sh). A dialog of this app is an app fault and fails the check.
+# launch. The dialog's dump and a screenshot are always saved as evidence. It is closed with "Close
+# app" and the dump taken again only when its ownership is positively another package (see
+# classify_dialog). A dialog of this app, or one whose owner is unknown or contradictory, fails the
+# check. test-process-death-smoke.sh tests this with a fake adb.
 dump_ui() {
-  local target="$1" attempt focus pkg title
+  local target="$1" attempt stamp
   dump_raw "$target"
   for attempt in 1 2 3; do
     grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null || return 0
-    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | tr -d '\r' || true)"
-    pkg="$(echo "$focus" | sed -n -E 's/.*(Not Responding|Application Error): *([A-Za-z0-9_.]+).*/\2/p' | head -1)"
-    title="$(node_text "$target" android:id/alertTitle)"
-    cp "$target" "$OUT/system-dialog-$(date +%s)-$attempt.xml" 2>/dev/null || true
-    adb exec-out screencap -p > "$OUT/system-dialog-$(date +%s)-$attempt.png" 2>/dev/null || true
-    if [ "$pkg" = "$PACKAGE" ] || [[ "$title" == "$APP_LABEL"* ]]; then
-      fail "$PACKAGE shows its own ANR or crash dialog ('$title', ${focus})"
-    fi
-    log "NOTE: closing a system dialog of another package (${pkg:-unknown}): '$title' ${focus}"
+    stamp="$(date +%s)-$attempt"
+    cp "$target" "$OUT/system-dialog-$stamp.xml" 2>/dev/null || true
+    adb exec-out screencap -p > "$OUT/system-dialog-$stamp.png" 2>/dev/null || true
+    classify_dialog "$target"
+    log "system dialog: verdict=$DIALOG_VERDICT package='${DIALOG_PKG:-unknown}' title='$DIALOG_TITLE' focus: ${DIALOG_FOCUS:-none} (evidence system-dialog-$stamp.xml/.png)"
+    case "$DIALOG_VERDICT" in
+      own) fail "$PACKAGE shows its own ANR or crash dialog ('$DIALOG_TITLE', ${DIALOG_FOCUS:-no focus})" ;;
+      other) ;;
+      *) fail "an ANR or crash dialog of unknown or contradictory ownership covers the screen (package '${DIALOG_PKG:-unknown}', title '$DIALOG_TITLE', ${DIALOG_FOCUS:-no focus}); not closing it" ;;
+    esac
+    log "NOTE: closing a system dialog of another package ($DIALOG_PKG): '$DIALOG_TITLE'"
     tap_node "$target" android:id/aerr_close
     sleep 2
     dump_raw "$target"
   done
   grep -q 'resource-id="android:id/aerr_close"' "$target" 2>/dev/null \
-    && fail "a system dialog (${pkg:-unknown package}) still covers the screen after 3 attempts to close it"
+    && fail "a system dialog (${DIALOG_PKG:-unknown package}) still covers the screen after 3 attempts to close it"
   return 0
 }
 
@@ -172,6 +215,11 @@ tap_node() {
   # shellcheck disable=SC2086
   adb shell input tap $center
 }
+
+# test-process-death-smoke.sh sources this file to test the functions above with a fake adb.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 adb logcat -c
 adb shell am force-stop "$PACKAGE"

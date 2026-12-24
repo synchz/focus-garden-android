@@ -53,7 +53,8 @@ internal data class PlantPalette(
  * Everything that varies between plants comes from the [GardenPlant] (stage, variant, offset),
  * so the same session always looks the same. [swayDegrees] is read only while drawing, so a sway
  * animation redraws without recomposing; it is zero with reduced motion. One [Path] is cached per
- * plant and rewound for each leaf, so a swaying garden allocates nothing per frame.
+ * plant and rewound for each leaf, which removes the per-frame [Path] allocations that drawing
+ * used to make.
  */
 @Composable
 internal fun PlantArt(
@@ -127,7 +128,7 @@ private fun DrawScope.drawSeedBed(palette: PlantPalette, leafPath: Path) {
 private const val GROUND = 0.9f
 private const val HEIGHT_STEP = 0.06f
 
-/** Blossom positions on a canopy, as multiples of its radius. A constant, so drawing allocates nothing. */
+/** Blossom positions on a canopy, as multiples of its radius. A constant, so drawing does not allocate this list per frame. */
 private val BLOSSOMS = arrayOf(Offset(-0.6f, -0.1f), Offset(0.5f, -0.6f), Offset(0.1f, 0.3f))
 
 private fun DrawScope.drawMound(color: Color, widthFraction: Float) {
