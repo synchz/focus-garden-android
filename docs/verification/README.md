@@ -58,6 +58,7 @@ The project has six modules (`:app`, `:feature:focus`, `:feature:garden`, `:feat
 - [FG-06: History screen, three tab navigation and API 34 emulator gate](FG-06-history-and-navigation.md)
 - [FG-07: Release build with R8 and security hardening](FG-07-release-r8-security.md)
 - [FG-08: Garden plant detail, milestones and accessibility polish](FG-08-garden-polish-a11y.md)
+- [FG-13: CI emulator demo screenshots](FG-13-ci-emulator-screenshots.md)
 - [FG-14: README, documentation and CI screenshot showcase](FG-14-readme-docs-showcase.md)
 - [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
 - [Phone checklist before main](real-device-check.md)
