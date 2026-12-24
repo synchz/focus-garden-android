@@ -6,7 +6,10 @@
 # results, and that a pm clear that times out, an am start -W that times out twice, a failing force-stop
 # or an am start -W that reports an error make every configuration FAILED and every recording a WARNING,
 # naming the failed command, and never ok. An am start -W that times out once is started once more by
-# fresh_app (not by the wrapper) and the run is ok. It also checks that only read-only calls (the adb_read_only allowlist) are
+# fresh_app (not by the wrapper) and the run is ok. An am start -W that times out while the app's own ANR
+# dialog is in focus is an app fault: FAILED with no recovery force-stop and no second start (B03),
+# while another package's ANR dialog after the timeout is dismissed and the recovery still runs. A
+# recovery force-stop that fails stops fresh_app before a second start (N05). It also checks that only read-only calls (the adb_read_only allowlist) are
 # retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
 # which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
@@ -56,7 +59,10 @@ cat >> "$WORK/bin/adb" <<'EOF'
 # am start -W hangs), am-start-hang-once (only the first am start -W of the run hangs), am-start-status-timeout
 # (every am start -W exits 0 but prints "Status: timeout"), force-stop-fail (am force-stop exits 1),
 # am-start-error (am start -W exits 0 but prints an error), getprop-hang (the read-only getprop hangs: it
-# must be retried once). A mode ending
+# must be retried once), am-start-hang-app-anr (every am start -W hangs and leaves the app's own ANR dialog
+# in focus until the app is force-stopped), am-start-hang-once-sysui-anr (the first am start -W hangs and
+# leaves a System UI ANR dialog in focus until System UI is force-stopped), recovery-force-stop-fail
+# (every am start -W hangs, and the force-stop right after a timed out start exits 1). A mode ending
 # in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
 # SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
 # $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
@@ -101,12 +107,25 @@ case "$1 ${2:-}" in
     exit 0 ;;
   "wm size") echo "Physical size: 1080x1920"; exit 0 ;;
   "dumpsys window")
-    echo "  mCurrentFocus=Window{1 u0 org.synchz.focusgarden/org.synchz.focusgarden.MainActivity}"
+    if [ -e "$st/anr-app" ]; then
+      echo "  mCurrentFocus=Window{9 u0 Application Not Responding: org.synchz.focusgarden}"
+    elif [ -e "$st/anr-sysui" ]; then
+      echo "  mCurrentFocus=Window{9 u0 Application Not Responding: com.android.systemui}"
+    else
+      echo "  mCurrentFocus=Window{1 u0 org.synchz.focusgarden/org.synchz.focusgarden.MainActivity}"
+    fi
     echo "  mFocusedApp=ActivityRecord{2 u0 org.synchz.focusgarden/.MainActivity t3}"
     exit 0 ;;
   "dumpsys activity") exit 0 ;;
   "am force-stop")
     [ "$FAKE_MODE" = force-stop-fail ] && { echo "Exception occurred while executing 'force-stop'" >&2; exit 1; }
+    if [ "$FAKE_MODE" = recovery-force-stop-fail ] && [ -e "$st/start-timed-out" ]; then
+      rm -f "$st/start-timed-out"
+      echo "Exception occurred while executing 'force-stop'" >&2; exit 1
+    fi
+    # Force-stopping a package removes its ANR dialog.
+    [ "$3" = org.synchz.focusgarden ] && rm -f "$st/anr-app"
+    [ "$3" = com.android.systemui ] && rm -f "$st/anr-sysui"
     exit 0 ;;
   "pm clear")
     [ "$FAKE_MODE" = pm-clear-hang ] && hang
@@ -114,6 +133,11 @@ case "$1 ${2:-}" in
   "am start")
     if [ "$3" = -W ]; then
       [ "$FAKE_MODE" = am-start-hang ] && hang
+      [ "$FAKE_MODE" = am-start-hang-app-anr ] && { touch "$st/anr-app"; hang; }
+      [ "$FAKE_MODE" = recovery-force-stop-fail ] && { touch "$st/start-timed-out"; hang; }
+      if [ "$FAKE_MODE" = am-start-hang-once-sysui-anr ] && [ ! -e "$st/am-start-hung" ]; then
+        touch "$st/am-start-hung" "$st/anr-sysui"; hang
+      fi
       if [ "$FAKE_MODE" = am-start-hang-once ] && [ ! -e "$st/am-start-hung" ]; then
         touch "$st/am-start-hung"; hang
       fi
@@ -282,6 +306,70 @@ if ! grep -qF "NOTE: am start -W timed out (reported: Status: timeout" "$LOGFILE
   fail am-start-status-timeout "no NOTE for the reported timeout"
 else
   echo "ok: am-start-status-timeout: a reported timeout was started once more, then failed closed"
+fi
+
+# B03: the first am start -W times out and the app's own ANR dialog is in focus. fresh_app reads the
+# focus first and fails with an app fault: no recovery force-stop, no second start, diagnostics kept.
+check_fresh_fail am-start-hang-app-anr "app ANR or crash dialog"
+b03_bad=""
+starts="$(grep -c '^shell am start -W' "$WORK/calls")"
+clears="$(grep -c '^shell pm clear' "$WORK/calls")"
+if [ "$starts" -ne $((clears - 1)) ]; then
+  b03_bad="$starts am start -W calls for $((clears - 1)) fresh_app runs, expected one each (no second start)"
+elif grep -qF "force-stopping the app and starting it once more" "$LOGFILE"; then
+  b03_bad="fresh_app logged the recovery after an app ANR"
+elif ! awk '/^shell am start -W/ { after = 1; read = 0; next }
+            after && /^shell dumpsys window/ { read = 1; next }
+            after && /^shell am force-stop org.synchz.focusgarden/ { if (!read) bad = 1; after = 0 }
+            END { exit bad }' "$WORK/calls"; then
+  b03_bad="the app was force-stopped before the focused window was read"
+elif ! grep -qF "ERROR: am start -W timed out (exit 124) with the app's own ANR or crash dialog in focus" "$LOGFILE"; then
+  b03_bad="no ERROR naming the app ANR after the timed out start"
+elif [ ! -f "$OUTDIR/fake-diag-app-fault.txt" ] \
+  || ! grep -qF "== failure reason: app ANR or crash dialog" "$OUTDIR/fake-diag-app-fault.txt" \
+  || ! grep -qF "Application Not Responding: org.synchz.focusgarden" "$OUTDIR/fake-diag-app-fault.txt"; then
+  b03_bad="diagnostics fake-diag-app-fault.txt missing or not naming the app ANR"
+elif ! grep -qF "diag: fake-diag-app-fault.txt" "$MANIFEST"; then
+  b03_bad="the manifest does not name the app fault diagnostics"
+fi
+# The only app force-stop right after each timed out start is the cleanup in config_failed or
+# record_completed, which comes after the diagnostics (logcat) were collected.
+if [ -z "$b03_bad" ] && ! awk '/^shell am start -W/ { after = 1; diag = 0; next }
+            after && /^logcat -d/ { diag = 1; next }
+            after && /^shell am force-stop org.synchz.focusgarden/ { if (!diag) bad = 1; after = 0 }
+            END { exit bad }' "$WORK/calls"; then
+  b03_bad="the app was force-stopped before diagnostics were collected"
+fi
+if [ -n "$b03_bad" ]; then
+  fail am-start-hang-app-anr "$b03_bad"
+else
+  echo "ok: am-start-hang-app-anr: app ANR after a timed out start failed the configuration with no recovery force-stop or second start, diagnostics kept"
+fi
+
+# B03, the other side: another package's ANR dialog after the timeout is dismissed (System UI is
+# force-stopped), the app is force-stopped and started once more, and the run is ok.
+check_ok am-start-hang-once-sysui-anr
+if [ "$(grep -c '^shell am start -W' "$WORK/calls")" -ne "$(grep -c '^shell pm clear' "$WORK/calls")" ]; then
+  fail am-start-hang-once-sysui-anr "expected exactly one extra am start -W"
+elif ! grep -qF "NOTE: force-stopping com.android.systemui to clear its dialog" "$LOGFILE"; then
+  fail am-start-hang-once-sysui-anr "the System UI dialog was not dismissed"
+elif ! grep -qF "NOTE: am start -W timed out (exit 124); force-stopping the app and starting it once more" "$LOGFILE"; then
+  fail am-start-hang-once-sysui-anr "the recovery did not run"
+elif grep -qF "fake-diag-app-fault" "$LOGFILE"; then
+  fail am-start-hang-once-sysui-anr "another package's dialog was treated as an app fault"
+else
+  echo "ok: am-start-hang-once-sysui-anr: another package's ANR dialog was dismissed and the recovery ran"
+fi
+
+# N05: the recovery force-stop after a timed out start fails. fresh_app fails naming it, and no second
+# am start -W runs after it.
+check_fresh_fail recovery-force-stop-fail "am force-stop after a timed out am start -W failed (exit 1)"
+if [ "$(grep -c '^shell am start -W' "$WORK/calls")" -ne $(( $(grep -c '^shell pm clear' "$WORK/calls") - 1 )) ]; then
+  fail recovery-force-stop-fail "a second am start -W ran after the failed recovery force-stop"
+elif ! awk '/^shell am start -W/ { if (prev) bad = 1; prev = 1; next } /^shell pm clear/ { prev = 0 } END { exit bad }' "$WORK/calls"; then
+  fail recovery-force-stop-fail "two am start -W calls without a pm clear between them"
+else
+  echo "ok: recovery-force-stop-fail: the failed recovery force-stop is named and no second start ran"
 fi
 
 # Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts

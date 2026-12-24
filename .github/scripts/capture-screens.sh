@@ -91,7 +91,8 @@ log() { echo "$*" | tee -a "$LOG"; }
 # "cmd window" user-rotation, "cmd uimode night yes|no", "install", "rm", "screenrecord", "pkill") may
 # still have run on the device after it timed out, so a retry could tap twice, start the activity again
 # or clear the app again behind the caller's back. Its first timeout returns 124 at once. (fresh_app
-# itself starts a timed out "am start -W" once more after a force-stop; see there.)
+# itself starts a timed out "am start -W" once more after a force-stop, unless the app shows its own ANR
+# or crash dialog; see there.)
 # CAPTURE_ADB_TIMEOUT and CAPTURE_ADB_KILL_AFTER override the per call limit and the kill grace period
 # (seconds; defaults 60 and 10), so the self test (test-capture-screens.sh) can run with short limits.
 # ADB_RETRIES=0 turns the retry off for read-only calls too (cleanup, the screenrecord call).
@@ -389,8 +390,9 @@ dismiss_system_dialog() {
   pkg="$(dialog_package "$focus")"
   if [ "$pkg" = "$PACKAGE" ]; then
     log "ERROR: $PACKAGE shows its own ANR or crash dialog (${focus})"
-    collect_diag "app-fault"
+    # Set before collect_diag, so the diagnostics name the fault as the failure reason.
     APP_FAULT="app ANR or crash dialog"
+    collect_diag "app-fault"
     return 1
   fi
   if dump_ui "$dump" && has_node "$dump" android:id/aerr_close; then
@@ -560,7 +562,16 @@ fresh_app() {
   # one more state changing call that can itself time out. Any other failure (an error exit, or output
   # with "Error" or "Exception") fails at once, and a second failure of any kind fails closed with
   # "failed twice" in FRESH_FAIL.
-  local attempt=1 why first timed_out
+  # Before that force-stop the focused window is read (dumpsys window, read-only), because the force-stop
+  # would remove an ANR or crash dialog of the app itself before anything saw it, and the second start
+  # could then succeed and hide the fault. That dialog is handled as everywhere else
+  # (dismiss_system_dialog): APP_FAULT is set, diagnostics are collected and fresh_app returns 1 without
+  # a force-stop or a second start. A dialog of another package (System UI, the launcher) is dismissed
+  # and the recovery goes on. When the dumpsys call itself fails or times out, the focus line is empty
+  # and counts as no fault found, as in recover_foreground: the read-only call has already had its
+  # retry, an unreadable focus is not evidence of an app fault, and the recovery stays bounded to one
+  # more start, which fails closed ("failed twice") when the emulator stays unresponsive.
+  local attempt=1 why first timed_out focus
   while :; do
     rc=0
     out="$(adb shell am start -W -n "$ACTIVITY" 2>&1)" || rc=$?
@@ -587,6 +598,16 @@ fresh_app() {
       log "ERROR: $FRESH_FAIL"
       return "$rc"
     fi
+    focus="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
+    case "$focus" in
+      *"Not Responding"* | *"Application Error"*)
+        if ! dismiss_system_dialog "$focus"; then
+          FRESH_FAIL="am start -W timed out ($why) with the app's own ANR or crash dialog in focus"
+          log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
+          return 1
+        fi ;;
+      "") log "NOTE: focused window unreadable after the timed out am start -W; treated as no app fault" ;;
+    esac
     log "NOTE: am start -W timed out ($why); force-stopping the app and starting it once more"
     rc=0
     adb shell am force-stop "$PACKAGE" || rc=$?
