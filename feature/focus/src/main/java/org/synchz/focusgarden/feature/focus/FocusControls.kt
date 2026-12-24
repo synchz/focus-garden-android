@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +122,7 @@ internal fun QuietAction(
 @Composable
 internal fun PresetChip(
     label: String,
+    spokenLabel: String,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -148,7 +150,11 @@ internal fun PresetChip(
                 shape = shape,
             )
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .semantics { stateDescription = stateText }
+            .semantics {
+                // "25 minutes" instead of the abbreviation on the chip.
+                contentDescription = spokenLabel
+                stateDescription = stateText
+            }
             .padding(horizontal = FocusSpacing.md, vertical = FocusSpacing.sm),
         contentAlignment = Alignment.Center,
     ) {

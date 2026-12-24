@@ -46,10 +46,18 @@ object HistoryTestTags {
     const val UNKNOWN_DATE_NOTICE = "history_unknown_date_notice"
 
     private const val BAR_PREFIX = "history_bar_"
+    private const val BAR_FILL_PREFIX = "history_bar_fill_"
     private const val SESSION_PREFIX = "history_session_"
 
     /** Tag of the chart bar for [date] (ISO format, for example history_bar_2026-12-21). */
     fun bar(date: LocalDate): String = BAR_PREFIX + date
+
+    /**
+     * Tag of the coloured fill inside the chart bar for [date], whose height animates. The bar
+     * clears its children's semantics, so tests find the fill in the unmerged tree only
+     * (`useUnmergedTree = true`); accessibility services do not see it.
+     */
+    fun barFill(date: LocalDate): String = BAR_FILL_PREFIX + date
 
     /** Tag of the list row for session [sessionId]. */
     fun session(sessionId: Long): String = SESSION_PREFIX + sessionId
