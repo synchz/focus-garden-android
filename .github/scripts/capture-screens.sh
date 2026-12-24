@@ -79,7 +79,42 @@ SHOTS=0
 
 log() { echo "$*" | tee -a "$LOG"; }
 
+# Every adb call is bounded: the emulator sometimes stops answering adb and uiautomator for many minutes,
+# and an unbounded call then hangs the job until the CI job limit cancels it. A call that times out is
+# logged as a NOTE and retried once; a second timeout returns 124 so the caller's error path applies.
+# stdout of each attempt goes to a temp file and is passed on only for an attempt that did not time
+# out, so a retried "adb exec-out screencap -p > file" never leaves the bytes of two attempts in one file.
+# stderr is passed through as it is. NOTE lines go to the capture log and to the script's own stderr
+# (fd 3), never to the call's stdout.
+ADB_CALL_TIMEOUT=60
+ADB_KILL_AFTER=10
+ADB_RETRIES=1
+exec 3>&2
+adb_bounded() {
+  local limit="$1" attempt=0 rc out
+  shift
+  while :; do
+    out="$(mktemp "$WORK/adb-out.XXXXXX")"
+    rc=0
+    timeout -k "$ADB_KILL_AFTER" "$limit" adb "$@" > "$out" || rc=$?
+    if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ]; then
+      cat "$out"
+      rm -f "$out"
+      return "$rc"
+    fi
+    rm -f "$out"
+    echo "NOTE: adb $* timed out after ${limit}s (attempt $((attempt + 1)))" | tee -a "$LOG" >&3
+    if [ "$attempt" -ge "$ADB_RETRIES" ]; then
+      return 124
+    fi
+    attempt=$((attempt + 1))
+  done
+}
+adb() { adb_bounded "$ADB_CALL_TIMEOUT" "$@"; }
+
 reset_device() {
+  # Cleanup must not hang either: shorter limit and no retry.
+  local ADB_CALL_TIMEOUT=20 ADB_RETRIES=0
   adb shell settings put system font_scale 1.0 || true
   adb shell wm user-rotation free >/dev/null 2>&1 || adb shell cmd window user-rotation free >/dev/null 2>&1 || true
   adb shell settings put system accelerometer_rotation 1 || true
@@ -587,8 +622,9 @@ record_completed() {
     return 0
   fi
   adb shell rm -f "/sdcard/$video"
+  # Bounded above the recording's own time limit (not the 60 s per call limit) and not retried.
   # shellcheck disable=SC2086
-  adb shell screenrecord --time-limit "$RECORD_TIME_LIMIT" $rec_size "/sdcard/$video" &
+  ADB_RETRIES=0 adb_bounded "$((RECORD_TIME_LIMIT + 60))" shell screenrecord --time-limit "$RECORD_TIME_LIMIT" $rec_size "/sdcard/$video" &
   REC_PID=$!
   sleep 2
   tap_node "$dump" "$TAG_PRESET_ONE_MINUTE" || log "NOTE: 1 minute preset not found, using the default preset"
