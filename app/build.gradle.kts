@@ -43,6 +43,17 @@ android {
     buildFeatures {
         compose = true
     }
+
+    lint {
+        // "A newer version is available" notices. Their result depends on what the Maven
+        // repositories publish on the day lint runs, not on this code, and every version in
+        // gradle/libs.versions.toml was chosen and verified on purpose (see
+        // docs/architecture/001-architecture-decision.md). Upgrades are planned as their own staged
+        // migration, one major step per change, not taken from a lint notice. Every other check
+        // stays at its default severity. The notices are reported against the version catalog and
+        // the Gradle wrapper, which only the :app lint report covers, so this block lives here.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+    }
 }
 
 kotlin {

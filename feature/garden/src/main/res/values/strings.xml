@@ -20,6 +20,7 @@
         <item quantity="one">%d saved session could not be read, so it has no plant.</item>
         <item quantity="other">%d saved sessions could not be read, so they have no plants.</item>
     </plurals>
+    <!-- %1$s is a list of stage counts joined with garden_summary_separator, for example "2 seeds, 1 sapling". -->
     <string name="garden_summary">In view: %1$s</string>
     <string name="garden_summary_separator">, </string>
     <plurals name="garden_count_seed">
@@ -42,11 +43,13 @@
     <string name="garden_stage_sprout">Sprout</string>
     <string name="garden_stage_sapling">Sapling</string>
     <string name="garden_stage_mature_tree">Mature tree</string>
+    <!-- Short focus length under a plant, for example "25 min". Spoken through garden_plant_description. -->
     <string name="garden_plant_minutes">%1$d min</string>
     <plurals name="garden_focus_minutes">
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>
     </plurals>
+    <!-- Spoken description of one plant. %1$s stage name, %2$s focus length in words, %3$s localized date. -->
     <string name="garden_plant_description">%1$s, %2$s of focus, completed %3$s</string>
     <string name="garden_plant_description_unknown_date">%1$s, %2$s of focus, date unknown</string>
     <string name="garden_load_error_hint">Your completed sessions are still saved. Try again.</string>

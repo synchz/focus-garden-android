@@ -3,9 +3,9 @@ package org.synchz.focusgarden.feature.focus
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -85,42 +86,49 @@ fun TimerRing(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(size)) {
-            val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
-            val inset = stroke.width / 2f
-            val arcSize = Size(this.size.width - stroke.width, this.size.height - stroke.width)
-            val topLeft = Offset(inset, inset)
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = FULL_CIRCLE_DEGREES,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = stroke,
-            )
-            drawArc(
-                color = progressColor,
-                startAngle = TOP_START_ANGLE,
-                sweepAngle = FULL_CIRCLE_DEGREES * (1f - shown()),
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = stroke,
-            )
-            val fill = completionFill().coerceIn(0f, 1f)
-            if (fill > 0f) {
-                drawArc(
-                    color = completionColor,
-                    startAngle = TOP_START_ANGLE,
-                    sweepAngle = FULL_CIRCLE_DEGREES * fill,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
-                )
-            }
-        }
+        // The stroke and the arc geometry are built in the cache block: again when the size or a
+        // captured value changes (about once per tick), not on every frame of the animation, which
+        // only reruns onDrawBehind.
+        Spacer(
+            modifier = Modifier.size(size).drawWithCache {
+                val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
+                val inset = stroke.width / 2f
+                val arcSize = Size(this.size.width - stroke.width, this.size.height - stroke.width)
+                val topLeft = Offset(inset, inset)
+                onDrawBehind {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = FULL_CIRCLE_DEGREES,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke,
+                    )
+                    drawArc(
+                        color = progressColor,
+                        startAngle = TOP_START_ANGLE,
+                        sweepAngle = FULL_CIRCLE_DEGREES * (1f - shown()),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke,
+                    )
+                    val fill = completionFill().coerceIn(0f, 1f)
+                    if (fill > 0f) {
+                        drawArc(
+                            color = completionColor,
+                            startAngle = TOP_START_ANGLE,
+                            sweepAngle = FULL_CIRCLE_DEGREES * fill,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = stroke,
+                        )
+                    }
+                }
+            },
+        )
         content()
     }
 }
