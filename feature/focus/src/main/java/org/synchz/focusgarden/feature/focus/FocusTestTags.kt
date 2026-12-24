@@ -52,6 +52,12 @@ object FocusTestTags {
     /** The row that holds the main controls. */
     const val CONTROLS = "focus_controls"
 
+    /** The pinned area under the content: the status line and the controls. */
+    const val ACTIONS = "focus_actions"
+
+    /** The scrolling content above the pinned actions: title, presets, tags, ring and notices. */
+    const val CONTENT = "focus_content"
+
     /** The group of tag chips. */
     const val TAGS = "focus_tags"
 

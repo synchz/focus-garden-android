@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +57,9 @@ private const val SECONDS_PER_MINUTE = 60L
 private const val TIMER_TEXT_WIDTH_EM = 3.0f
 private const val MIN_TIMER_FONT_SCALE = 0.6f
 
+/** The pinned status line and actions never take more than this share of the window height. */
+private const val ACTIONS_MAX_HEIGHT_FRACTION = 0.6f
+
 /** Entry point for the Focus feature. Obtains the ViewModel and collects its state. */
 @Composable
 fun FocusRoute(
@@ -88,8 +92,10 @@ fun FocusRoute(
  *
  * Pause, resume and cancel report the id of the session this state shows, so a tap that arrives
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
- * sits on the left and the presets, tags and controls on the right. Both arrangements scroll, and
- * the presets, tags and controls wrap, so every control stays reachable at large font scales.
+ * sits on the left and the presets, tags and controls on the right. In both arrangements the status
+ * line and the actions (Start, Pause, Resume, Done, Cancel) are pinned at the bottom, below content
+ * that scrolls on its own, so the main action is visible without scrolling even at 200% font scale.
+ * The presets, tags and controls wrap, so every control stays reachable at large font scales.
  *
  * The tag chips choose an optional label for the next session (General unless another is picked).
  * While a session is active they show its tag and are disabled, like the presets.
@@ -128,6 +134,7 @@ fun FocusScreen(
     val ringDescription = ringDescription(state)
     val live = liveStatusOf(state)
     val scrollState = rememberScrollState()
+    val actionsScrollState = rememberScrollState()
 
     // Did this composition see a session run? A completion that is already there when the screen
     // first appears (restart, recreation) must not be celebrated again.
@@ -194,14 +201,31 @@ fun FocusScreen(
                     }
                 }
             }
-            val details: @Composable () -> Unit = {
-                SessionStatus(state, live)
-                CompletedMessage(state, live, growth)
+            // Everything above the actions. It scrolls on its own and takes what the actions leave.
+            val extras: @Composable () -> Unit = {
+                CelebrationSprout(state, growth)
                 Notices(state, live, onRetryClicked, onInterruptionDismissed)
-                Controls(
-                    state, onStartClicked, onPauseClicked, onResumeClicked,
-                    onCancelClicked, onDoneClicked,
-                )
+            }
+            // The status line and the actions stay pinned below the scrolling content, so the main
+            // action is on screen without scrolling at 200% font scale in portrait and landscape.
+            // They scroll on their own only in a window too short for them (at most 60% of it).
+            val actions: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxHeight * ACTIONS_MAX_HEIGHT_FRACTION)
+                        .verticalScroll(actionsScrollState)
+                        .testTag(FocusTestTags.ACTIONS),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                ) {
+                    SessionStatus(state, live)
+                    CompletedMessage(state, live)
+                    Controls(
+                        state, onStartClicked, onPauseClicked, onResumeClicked,
+                        onCancelClicked, onDoneClicked,
+                    )
+                }
             }
             if (landscape) {
                 Row(
@@ -213,30 +237,49 @@ fun FocusScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(scrollState),
+                            .fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterVertically),
                     ) {
-                        Header()
-                        PresetRow(state, onPresetSelected)
-                        TagRow(state, onTagSelected)
-                        details()
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .testTag(FocusTestTags.CONTENT),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                        ) {
+                            Header()
+                            PresetRow(state, onPresetSelected)
+                            TagRow(state, onTagSelected)
+                            extras()
+                        }
+                        actions()
                     }
                 }
             } else {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                 ) {
-                    Header()
-                    PresetRow(state, onPresetSelected)
-                    TagRow(state, onTagSelected)
-                    ring()
-                    details()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .testTag(FocusTestTags.CONTENT),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                    ) {
+                        Header()
+                        PresetRow(state, onPresetSelected)
+                        TagRow(state, onTagSelected)
+                        ring()
+                        extras()
+                    }
+                    actions()
                 }
             }
         }
@@ -404,8 +447,9 @@ private fun SessionStatus(state: FocusUiState, live: LiveStatus) {
     )
 }
 
+/** The sprout of a completed session. It sits with the scrolling content, under the ring in portrait. */
 @Composable
-private fun CompletedMessage(state: FocusUiState, live: LiveStatus, growth: () -> Float) {
+private fun CelebrationSprout(state: FocusUiState, growth: () -> Float) {
     if (state.status != FocusStatus.COMPLETED) return
     Sprout(
         growth = growth,
@@ -413,6 +457,12 @@ private fun CompletedMessage(state: FocusUiState, live: LiveStatus, growth: () -
         leafColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.testTag(FocusTestTags.CELEBRATION),
     )
+}
+
+/** The completion line, pinned with the actions like the running and paused status. */
+@Composable
+private fun CompletedMessage(state: FocusUiState, live: LiveStatus) {
+    if (state.status != FocusStatus.COMPLETED) return
     Text(
         text = stringResource(R.string.focus_completed_message),
         style = MaterialTheme.typography.titleMedium,

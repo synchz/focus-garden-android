@@ -72,6 +72,24 @@ CI run 51456362463 (job emulator-launch 159010295437, API 34, head 708c5b5) ran 
 
 Local: `.github/scripts/check-architecture.sh` exit 0; `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` exit 0 (BUILD SUCCESSFUL). The two tests have not yet been seen passing on an emulator; CI runs them.
 
+## Visual evidence fix (run 51467131458)
+
+Android CI run 51467131458 (head 6f968f3): `build` and `emulator-launch` passed, `visual-evidence` (job 159046830269) failed in two configurations of the "after" capture. The "before" capture (base `beta`) passed all of them.
+
+- `font2 running: FAILED (session did not start)`: at font scale 2.0 in portrait the tag label and chips above the ring pushed Start to the bottom of the scrolling column, mostly behind the bottom navigation bar. The capture script tapped the centre of the visible sliver (540, 2087) and no session started.
+- `font2-landscape: FAILED (start control focus_start not found after 3 scroll gestures)`: in landscape the right column ended at y 744 (content area to 807) with the tag row cut off and Start below it. The script's swipe starts at y 810, which is on the navigation bar (807 to 1080) in the diagnostics dump, so it never scrolled the column.
+
+Root cause: Start sat at the end of the scrolling content, after the new tag group, so at 200% font scale it was below the window and reaching it relied on scrolling.
+
+Fix (UI only, `capture-screens.sh` and the workflow unchanged): `FocusScreen` now splits each arrangement into scrolling content (title, presets, tags, ring in portrait, sprout, notices; `FocusTestTags.CONTENT`) and a pinned action area under it (session status, the completion line and the controls; `FocusTestTags.ACTIONS`). The content column takes `weight(1f, fill = false)`, so with room to spare the layout looks as before. The action area is capped at 60% of the window height and scrolls on its own only in a window too short for it, so it can never push the presets and tags out entirely. The tag feature is unchanged. New tests in `FocusScreenLayoutTest` check that Start (idle), the status and Pause (running) and the completion line, Start and Done (completed) lie entirely inside the window and the pinned area with no scrolling, at 200% in the 360 x 640 and 400 x 260 dp hosts and in hosts about the size of the CI emulator's content area (411 x 810 and 914 x 307 dp), and that a tag chip still scrolls into view and works while Start stays pinned.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | "Architecture check passed." |
+| Unit tests, lint, instrumented test compilation, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | BUILD SUCCESSFUL. JVM tests: `:app` 21, `:core:data` 83, `:feature:focus` 79, `:feature:garden` 29, `:feature:history` 43, 0 failures, 0 skipped. `:feature:focus` lint: no issues |
+| New and changed `FocusScreenLayoutTest` tests | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs them |
+| Visual evidence at font scale 2.0, portrait and landscape | `visual-evidence` job | not run | Runs in CI on the push; not yet seen passing. No screenshot of the new layout has been reviewed |
+
 ## Known limitations
 
 - The instrumented tests, including the 2 to 3 migration tests, have not run yet; they run in CI. Until then the migration is verified only by compilation, by Room's schema export and by reading.

@@ -8,12 +8,14 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.core.domain.FocusPreset
@@ -26,6 +28,11 @@ import org.synchz.focusgarden.feature.focus.FocusUiState
  * window. FocusScreen is drawn from a fake state, without a ViewModel.
  */
 class FocusScreenLayoutTest {
+
+    private companion object {
+        /** Rounding slack for bounds in pixels. */
+        const val EPSILON = 0.5f
+    }
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -120,6 +127,63 @@ class FocusScreenLayoutTest {
     @Test fun completedAt200PercentLandscape() = completedControlsAreUsableAt(HostSize.Landscape)
     @Test fun dialogAt200PercentPortrait() = dialogButtonsAreUsableAt(HostSize.Portrait)
     @Test fun dialogAt200PercentLandscape() = dialogButtonsAreUsableAt(HostSize.Landscape)
+
+    /**
+     * The node is entirely inside the window and inside its own scroll container (if any) as first
+     * drawn, so it is visible and tappable without any scroll gesture.
+     */
+    private fun assertFullyVisibleWithoutScrolling(tag: String) {
+        val node = composeRule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val actions = composeRule.onNodeWithTag(FocusTestTags.ACTIONS).fetchSemanticsNode().boundsInRoot
+        val bounds = node.boundsInRoot
+        assertTrue("$tag $bounds is outside the window $root", bounds.top >= root.top - EPSILON && bounds.bottom <= root.bottom + EPSILON)
+        assertTrue("$tag $bounds is outside the pinned actions $actions", bounds.top >= actions.top - EPSILON && bounds.bottom <= actions.bottom + EPSILON)
+    }
+
+    private fun mainActionIsVisibleWithoutScrollingAt(size: HostSize) {
+        val events = ScreenEvents()
+        show(TestStates.idle, events, size)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.START)
+        composeRule.onNodeWithTag(FocusTestTags.START).performClick()
+        assertEquals(1, events.starts)
+    }
+
+    private fun statusAndPauseAreVisibleWithoutScrollingAt(size: HostSize) {
+        val events = ScreenEvents()
+        show(TestStates.running(), events, size)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.SESSION_STATUS)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.PAUSE)
+        composeRule.onNodeWithTag(FocusTestTags.PAUSE).performClick()
+        assertEquals(1, events.pauses)
+    }
+
+    private fun completionLineAndDoneAreVisibleWithoutScrollingAt(size: HostSize) {
+        val events = ScreenEvents()
+        show(TestStates.completed(10L), events, size)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.COMPLETED_MESSAGE)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.START)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.DONE)
+    }
+
+    // The tags pushed Start below the window at 200% (visual evidence of PR #18); it is pinned now.
+    @Test fun startIsVisibleWithoutScrollingAt200PercentPortrait() = mainActionIsVisibleWithoutScrollingAt(HostSize.Portrait)
+    @Test fun startIsVisibleWithoutScrollingAt200PercentLandscape() = mainActionIsVisibleWithoutScrollingAt(HostSize.Landscape)
+    @Test fun startIsVisibleWithoutScrollingAt200PercentPhonePortrait() = mainActionIsVisibleWithoutScrollingAt(HostSize.PhonePortrait)
+    @Test fun startIsVisibleWithoutScrollingAt200PercentPhoneLandscape() = mainActionIsVisibleWithoutScrollingAt(HostSize.PhoneLandscape)
+    @Test fun runningStatusIsVisibleWithoutScrollingAt200PercentPhonePortrait() = statusAndPauseAreVisibleWithoutScrollingAt(HostSize.PhonePortrait)
+    @Test fun runningStatusIsVisibleWithoutScrollingAt200PercentPhoneLandscape() = statusAndPauseAreVisibleWithoutScrollingAt(HostSize.PhoneLandscape)
+    @Test fun completionIsVisibleWithoutScrollingAt200PercentPhonePortrait() = completionLineAndDoneAreVisibleWithoutScrollingAt(HostSize.PhonePortrait)
+    @Test fun completionIsVisibleWithoutScrollingAt200PercentPhoneLandscape() = completionLineAndDoneAreVisibleWithoutScrollingAt(HostSize.PhoneLandscape)
+
+    @Test
+    fun tagsScrollIntoViewWhileStartStaysPinnedAt200PercentPhoneLandscape() {
+        val events = ScreenEvents()
+        show(TestStates.idle, events, HostSize.PhoneLandscape)
+        composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.CREATIVE)).performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf(FocusTag.CREATIVE), events.tags)
+        assertFullyVisibleWithoutScrolling(FocusTestTags.START)
+    }
 
     @Test
     fun controlsAreAtLeast48dpAtNormalFontScale() {

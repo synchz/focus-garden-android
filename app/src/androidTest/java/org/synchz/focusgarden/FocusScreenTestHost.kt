@@ -20,6 +20,13 @@ data class HostSize(val width: Dp, val height: Dp) {
     companion object {
         val Portrait = HostSize(360.dp, 640.dp)
         val Landscape = HostSize(400.dp, 260.dp)
+
+        /**
+         * About the content area of the CI phone emulator (1080 x 2400 at 420 dpi) above the bottom
+         * navigation bar, in portrait and in landscape.
+         */
+        val PhonePortrait = HostSize(411.dp, 810.dp)
+        val PhoneLandscape = HostSize(914.dp, 307.dp)
     }
 }
 
