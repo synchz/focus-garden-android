@@ -55,6 +55,7 @@ Approved by:
 - [FG-07: Release build with R8 and security hardening](FG-07-release-r8-security.md)
 - [FG-08: Garden plant detail, milestones and accessibility polish](FG-08-garden-polish-a11y.md)
 - [FG-12: Accessibility, localization and Compose drawing hardening](FG-12-a11y-l10n-perf-hardening.md)
+- [FG-13: CI emulator demo screenshots](FG-13-ci-emulator-screenshots.md)
 - [N08: Emulator gate on API 26 and API 36](N08-emulator-gate.md)
 - [Phone checklist before main](real-device-check.md)
 - [Physical device check (2026-12-07)](physical-device-check-2026-12-07.md)
