@@ -8,10 +8,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -41,6 +48,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.core.domain.DailyFocusBucket
+import org.synchz.focusgarden.core.domain.FocusStreaks
+import org.synchz.focusgarden.core.domain.FocusTag
+import org.synchz.focusgarden.core.domain.HistoryDateWindow
+import org.synchz.focusgarden.core.domain.HistoryFilter
 import org.synchz.focusgarden.core.domain.HistoryRules
 import org.synchz.focusgarden.feature.history.HistoryScreen
 import org.synchz.focusgarden.feature.history.HistorySessionRow
@@ -68,7 +79,7 @@ class HistoryScreenTest {
             DailyFocusBucket(date, completedCount = i % 2, focusedMillis = (i % 2) * 25 * minute)
         },
         sessions = listOf(
-            HistorySessionRow(3, 25 * minute, today, LocalTime.of(9, 30)),
+            HistorySessionRow(3, 25 * minute, today, LocalTime.of(9, 30), FocusTag.DEEP_WORK),
             HistorySessionRow(2, 50 * minute, today.minusDays(1), null),
             HistorySessionRow(1, 15 * minute, null, null),
         ),
@@ -76,10 +87,15 @@ class HistoryScreenTest {
         lifetimeFocusedMillis = 90 * minute,
         unknownDateCount = 1,
         unreadableCompletedCount = 2,
+        streaks = FocusStreaks(currentDays = 2, bestDays = 5, activeToday = false),
     )
 
     private var retries = 0
     private var starts = 0
+    private var shares = 0
+    private var clears = 0
+    private val windows = mutableListOf<HistoryDateWindow>()
+    private val tagFilters = mutableListOf<FocusTag?>()
 
     private fun show(
         state: HistoryUiState,
@@ -96,6 +112,10 @@ class HistoryScreenTest {
                             state = state,
                             onStartFocusing = { starts++ },
                             onRetry = { retries++ },
+                            onWindowSelected = { windows += it },
+                            onTagFilterSelected = { tagFilters += it },
+                            onClearFilters = { clears++ },
+                            onShare = { shares++ },
                             reduceMotion = true,
                         )
                     }
@@ -145,14 +165,123 @@ class HistoryScreenTest {
         assertEquals(0, tagCount(HistoryTestTags.ERROR))
     }
 
+    /** Tags of every control the loaded history may offer: Share and the filter chips. */
+    private val allowedControls =
+        setOf(HistoryTestTags.SHARE) +
+            HistoryDateWindow.entries.map(HistoryTestTags::window) +
+            (listOf<FocusTag?>(null) + FocusTag.entries).map(HistoryTestTags::tagFilter)
+
     @Test
     fun populatedIsReadOnly() {
         show(populated)
 
-        // No edit, delete or add control anywhere: nothing on the screen can be tapped.
-        composeRule.onAllNodes(hasClickAction()).assertCountEquals(0)
+        // No edit, delete or add control: the only tappable things are Share and the filters, and
+        // no session row can be tapped. The list is lazy, so check at every scroll position.
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        val seen = mutableSetOf<String?>()
+        val targets = allowedControls + populated.sessions.map { HistoryTestTags.session(it.sessionId) }
+        targets.forEach { target ->
+            list.performScrollToNode(hasTestTag(target))
+            val clickable = composeRule.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+                .map { it.config.getOrNull(SemanticsProperties.TestTag) }
+            assertTrue("unexpected control in $clickable", allowedControls.containsAll(clickable))
+            seen += clickable
+        }
+        assertEquals(allowedControls, seen)
+        populated.sessions.forEach {
+            list.performScrollToNode(hasTestTag(HistoryTestTags.session(it.sessionId)))
+            composeRule.onNodeWithTag(HistoryTestTags.session(it.sessionId)).assertHasNoClickAction()
+        }
         assertEquals(0, tagCount(HistoryTestTags.START_FOCUSING))
     }
+
+    @Test
+    fun streaksAreShownWithTheirValues() {
+        show(populated)
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.STREAKS))
+        composeRule.onNodeWithTag(HistoryTestTags.STREAK_CURRENT).assertTextEquals("2 days")
+        composeRule.onNodeWithTag(HistoryTestTags.STREAK_BEST).assertTextEquals("5 days")
+        composeRule.onNodeWithText("Finish a session today to keep your streak going.").assertExists()
+    }
+
+    @Test
+    fun filterChipsAreRadioButtonsAndReportTheChoice() {
+        show(populated)
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.window(HistoryDateWindow.LAST_7_DAYS)))
+        val all = composeRule.onNodeWithTag(HistoryTestTags.window(HistoryDateWindow.ALL))
+        all.assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        composeRule.onNodeWithTag(HistoryTestTags.window(HistoryDateWindow.LAST_7_DAYS))
+            .assertIsNotSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Last 7 days")))
+            .performClick()
+        assertEquals(listOf(HistoryDateWindow.LAST_7_DAYS), windows)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.tagFilter(FocusTag.STUDY)))
+        composeRule.onNodeWithTag(HistoryTestTags.tagFilter(null)).assertIsSelected()
+        composeRule.onNodeWithTag(HistoryTestTags.tagFilter(FocusTag.STUDY)).performClick()
+        assertEquals(listOf<FocusTag?>(FocusTag.STUDY), tagFilters)
+    }
+
+    @Test
+    fun theShareButtonReportsATap() {
+        show(populated)
+        composeRule.onNodeWithTag(HistoryTestTags.LIST).performScrollToNode(hasTestTag(HistoryTestTags.SHARE))
+        composeRule.onNodeWithTag(HistoryTestTags.SHARE)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, shares)
+    }
+
+    @Test
+    fun aFilterWithoutMatchesSaysSoAndOffersToClearIt() {
+        show(
+            populated.copy(
+                sessions = emptyList(),
+                filter = HistoryFilter(HistoryDateWindow.LAST_7_DAYS, FocusTag.CREATIVE),
+                matchingFocusedMillis = 0L,
+            ),
+        )
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.NO_MATCH))
+        composeRule.onNodeWithTag(HistoryTestTags.NO_MATCH)
+            .assertTextContains("No sessions match these filters.", substring = true)
+        composeRule.onNodeWithTag(HistoryTestTags.FILTER_SUMMARY).assertTextContains("0 sessions", substring = true)
+        assertEquals(0, tagCount(HistoryTestTags.EMPTY))
+        list.performScrollToNode(hasTestTag(HistoryTestTags.CLEAR_FILTERS))
+        composeRule.onNodeWithTag(HistoryTestTags.CLEAR_FILTERS).performClick()
+        assertEquals(1, clears)
+    }
+
+    @Test
+    fun aRowShowsItsTag() {
+        show(populated)
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.session(3)))
+        composeRule.onNodeWithTag(HistoryTestTags.session(3)).assertTextContains("Tag: Deep work", substring = true)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.session(2)))
+        composeRule.onNodeWithTag(HistoryTestTags.session(2)).assertTextContains("Tag: General", substring = true)
+    }
+
+    private fun filtersAndShareAreUsableAt200Percent(size: HostSize) {
+        show(populated, fontScale = 2f, size = size)
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        allowedControls.forEach { tag ->
+            list.performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+        }
+    }
+
+    @Test fun filtersAndShareAreUsableAt200PercentPortrait() = filtersAndShareAreUsableAt200Percent(HostSize.Portrait)
+
+    @Test fun filtersAndShareAreUsableAt200PercentLandscape() = filtersAndShareAreUsableAt200Percent(HostSize.Landscape)
 
     @Test
     fun noticesAndUnknownDatesAreShown() {
@@ -255,7 +384,8 @@ class HistoryScreenTest {
         composeRule.setContent {
             FocusGardenTheme(darkTheme = false) {
                 Box(Modifier.size(HostSize.Portrait.width, HostSize.Portrait.height)) {
-                    HistoryScreen(state = state, onStartFocusing = {}, onRetry = {}, reduceMotion = reduceMotion)
+                    HistoryScreen(state = state, onStartFocusing = {}, onRetry = {}, reduceMotion = reduceMotion,
+                        onWindowSelected = {}, onTagFilterSelected = {}, onClearFilters = {}, onShare = {})
                 }
             }
         }

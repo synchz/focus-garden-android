@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import org.junit.Rule
 import org.junit.Test
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.feature.focus.FocusTestTags
 
 /** Semantics that screen readers use: descriptions, headings, selection and live regions. */
@@ -89,6 +90,21 @@ class FocusScreenAccessibilityTest {
         val other = composeRule.onNodeWithTag(FocusTestTags.preset(FocusPreset.MINUTES_15))
         other.assertIsNotSelected()
         other.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+    }
+
+    @Test
+    fun tagsAreALabelledGroupOfRadioButtonsWithGeneralSelected() {
+        show(TestStates.idle)
+        composeRule.onNodeWithTag(FocusTestTags.TAGS)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Tag (optional)")))
+        val general = composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.GENERAL))
+        general.assertIsSelected()
+        general.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        general.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.DEEP_WORK))
+            .assertIsNotSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+        composeRule.onNodeWithText("Deep work").assertExists()
     }
 
     @Test

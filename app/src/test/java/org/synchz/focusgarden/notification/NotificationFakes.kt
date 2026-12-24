@@ -7,6 +7,7 @@ import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.SessionMutationResult
 
@@ -120,7 +121,7 @@ internal class FakeSessionRepository(initial: FocusRepositoryState = FocusReposi
         return result
     }
 
-    override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> = error("not used")
+    override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> = error("not used")
     override suspend fun pauseSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult> = error("not used")
     override suspend fun resumeSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult> = error("not used")
     override suspend fun cancelActiveSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult> =

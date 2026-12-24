@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -44,6 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 
 private const val MILLIS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
@@ -63,6 +68,19 @@ private const val SECONDS_PER_MINUTE = 60L
 /** Width of "00:00" in tabular figures, in em. Used to keep the digits inside the ring. */
 private const val TIMER_TEXT_WIDTH_EM = 3.0f
 private const val MIN_TIMER_FONT_SCALE = 0.6f
+
+/**
+ * The pinned status line and actions never take more than this share of the window height. In
+ * portrait the ring scrolls with the content above them, so that content keeps 40%.
+ */
+private const val ACTIONS_MAX_HEIGHT_FRACTION = 0.6f
+
+/**
+ * The same cap in landscape. The ring sits beside the column there and stays visible, so the actions
+ * may take more of the short height: at 200% font scale a completed session needs the completion
+ * line, Start and Done, and a longer (or translated) completion line can wrap onto a second line.
+ */
+private const val ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE = 0.75f
 
 /**
  * Entry point for the Focus feature. Obtains the ViewModels and collects their state.
@@ -100,6 +118,7 @@ fun FocusRoute(
     FocusScreen(
         state = state,
         onPresetSelected = viewModel::onPresetSelected,
+        onTagSelected = viewModel::onTagSelected,
         onStartClicked = viewModel::onStartClicked,
         onPauseClicked = viewModel::onPauseClicked,
         onResumeClicked = viewModel::onResumeClicked,
@@ -144,8 +163,16 @@ fun FocusRoute(
  *
  * Pause, resume and cancel report the id of the session this state shows, so a tap that arrives
  * after that session ended cannot change a later one. In a wide, short window (landscape) the ring
- * sits on the left and the presets and controls on the right. Both arrangements scroll, and the
- * presets and controls wrap, so every control stays reachable at large font scales.
+ * sits on the left and the presets, tags and controls on the right. In both arrangements the status
+ * line and the actions (Start, Pause, Resume, Done, Cancel) are pinned at the bottom, below content
+ * that scrolls on its own, so the main action is visible without scrolling even at 200% font scale.
+ * The presets, tags and controls wrap, so every control stays reachable at large font scales.
+ * While a session is running or paused and the ring's digits are not entirely on screen (the ring
+ * scrolled below the pinned area at 200% font scale), the pinned status line shows the remaining
+ * time as well, so it is visible without scrolling.
+ *
+ * The tag chips choose an optional label for the next session (General unless another is picked).
+ * While a session is active they show its tag and are disabled, like the presets.
  *
  * The only state kept here belongs to animations: the ring position and the id of the last
  * celebrated completion. With [reduceMotion] nothing animates.
@@ -161,6 +188,7 @@ fun FocusRoute(
 fun FocusScreen(
     state: FocusUiState,
     onPresetSelected: (FocusPreset) -> Unit,
+    onTagSelected: (FocusTag) -> Unit,
     onStartClicked: () -> Unit,
     onPauseClicked: (Long) -> Unit,
     onResumeClicked: (Long) -> Unit,
@@ -185,13 +213,22 @@ fun FocusScreen(
         (totalSeconds % SECONDS_PER_MINUTE).toInt(),
     )
     val ringDescription = ringDescription(state)
+    val active = state.status == FocusStatus.RUNNING || state.status == FocusStatus.PAUSED
     val live = liveStatusOf(state)
     val scrollState = rememberScrollState()
+    val actionsScrollState = rememberScrollState()
+
+    // Are the ring's digits entirely on screen? At 200% font scale in portrait the ring can sit
+    // below the visible part of the scrolling content; the pinned status then shows the time too.
+    // The pinned copy appears only while the digits are cut off and goes once they are fully in
+    // view, so the two states cannot flip back and forth: showing it only shrinks the viewport of
+    // a ring that is already cut off, and hiding it only grows the viewport of one that fits.
+    var digitsFullyVisible by remember { mutableStateOf(true) }
+    val showPinnedCountdown = active && !digitsFullyVisible
 
     // Did this composition see a session run? A completion that is already there when the screen
     // first appears (restart, recreation) must not be celebrated again.
     var watchedSessionRun by remember { mutableStateOf(false) }
-    val active = state.status == FocusStatus.RUNNING || state.status == FocusStatus.PAUSED
     SideEffect { if (active) watchedSessionRun = true }
     val growth = rememberCelebrationGrowth(
         completionId = state.completionId,
@@ -253,20 +290,54 @@ fun FocusScreen(
                                 style = style.copy(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.testTag(FocusTestTags.REMAINING),
+                                modifier = Modifier
+                                    .testTag(FocusTestTags.REMAINING)
+                                    .onGloballyPositioned { coordinates ->
+                                        // boundsInRoot is clipped by the scroll viewport and the
+                                        // window; the size is not.
+                                        val shown = coordinates.boundsInRoot()
+                                        val full = coordinates.size
+                                        digitsFullyVisible = shown.width >= full.width - 1f &&
+                                            shown.height >= full.height - 1f
+                                    },
                             )
                         }
                     }
                 }
             }
-            val details: @Composable () -> Unit = {
-                SessionStatus(state, live)
-                CompletedMessage(state, live, growth)
+            // Everything above the actions. It scrolls on its own and takes what the actions leave.
+            val extras: @Composable () -> Unit = {
+                CelebrationSprout(state, growth)
                 Notices(state, live, onRetryClicked, onInterruptionDismissed)
-                Controls(
-                    state, onStartClicked, onPauseClicked, onResumeClicked,
-                    onCancelClicked, onDoneClicked,
-                )
+            }
+            // The status line and the actions stay pinned below the scrolling content, so the main
+            // action is on screen without scrolling at 200% font scale in portrait and landscape.
+            // They scroll on their own only in a window too short for them (at most 60% of it in
+            // portrait and 75% in landscape).
+            val actionsMaxHeight = maxHeight *
+                if (landscape) ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE else ACTIONS_MAX_HEIGHT_FRACTION
+            val actions: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = actionsMaxHeight)
+                        .verticalScroll(actionsScrollState)
+                        .testTag(FocusTestTags.ACTIONS),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                ) {
+                    SessionStatus(
+                        state = state,
+                        live = live,
+                        pinnedCountdown = if (showPinnedCountdown) remainingText else null,
+                        countdownDescription = ringDescription,
+                    )
+                    CompletedMessage(state, live)
+                    Controls(
+                        state, onStartClicked, onPauseClicked, onResumeClicked,
+                        onCancelClicked, onDoneClicked,
+                    )
+                }
             }
             if (landscape) {
                 Row(
@@ -278,28 +349,49 @@ fun FocusScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(scrollState),
+                            .fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterVertically),
                     ) {
-                        Header(onPreferencesClicked)
-                        PresetRow(state, onPresetSelected)
-                        details()
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .testTag(FocusTestTags.CONTENT),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                        ) {
+                            Header(onPreferencesClicked)
+                            PresetRow(state, onPresetSelected)
+                            TagRow(state, onTagSelected)
+                            extras()
+                        }
+                        actions()
                     }
                 }
             } else {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                 ) {
-                    Header(onPreferencesClicked)
-                    PresetRow(state, onPresetSelected)
-                    ring()
-                    details()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .testTag(FocusTestTags.CONTENT),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
+                    ) {
+                        Header(onPreferencesClicked)
+                        PresetRow(state, onPresetSelected)
+                        TagRow(state, onTagSelected)
+                        ring()
+                        extras()
+                    }
+                    actions()
                 }
             }
         }
@@ -436,24 +528,97 @@ private fun PresetRow(state: FocusUiState, onPresetSelected: (FocusPreset) -> Un
     }
 }
 
+/**
+ * The optional tag for the next session: a labelled single choice group of compact chips that
+ * wraps like the presets, so it fits at 200% font scale and in the landscape column.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SessionStatus(state: FocusUiState, live: LiveStatus) {
+private fun TagRow(state: FocusUiState, onTagSelected: (FocusTag) -> Unit) {
+    val groupLabel = stringResource(R.string.focus_tag_label)
+    Text(
+        text = groupLabel,
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+    )
+    FlowRow(
+        modifier = Modifier
+            .selectableGroup()
+            .semantics { contentDescription = groupLabel }
+            .testTag(FocusTestTags.TAGS),
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.sm, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
+    ) {
+        state.tags.forEach { tag ->
+            PresetChip(
+                label = stringResource(tag.labelRes()),
+                spokenLabel = stringResource(tag.labelRes()),
+                selected = tag == state.selectedTag,
+                enabled = state.canStart,
+                onClick = { onTagSelected(tag) },
+                modifier = Modifier.testTag(FocusTestTags.tag(tag)),
+            )
+        }
+    }
+}
+
+/** The label of [this] tag. Repeated in `:feature:history`, which cannot see this module. */
+internal fun FocusTag.labelRes(): Int = when (this) {
+    FocusTag.GENERAL -> R.string.focus_tag_general
+    FocusTag.DEEP_WORK -> R.string.focus_tag_deep_work
+    FocusTag.STUDY -> R.string.focus_tag_study
+    FocusTag.READING -> R.string.focus_tag_reading
+    FocusTag.CREATIVE -> R.string.focus_tag_creative
+}
+
+/**
+ * The pinned status line of a running or paused session. With [pinnedCountdown] (the ring's digits
+ * are cut off) it also shows the remaining time in mm:ss, beside the status or under it when the
+ * line is too narrow. That copy is not a live region, so a screen reader is not interrupted every
+ * second; it is read as [countdownDescription], the ring's words, which change at most once a minute.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SessionStatus(
+    state: FocusUiState,
+    live: LiveStatus,
+    pinnedCountdown: String?,
+    countdownDescription: String,
+) {
     val text = when (state.status) {
         FocusStatus.RUNNING -> stringResource(R.string.focus_session_running)
         FocusStatus.PAUSED -> stringResource(R.string.focus_status_paused)
         else -> return
     }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier
-            .announced(live == LiveStatus.SESSION)
-            .testTag(FocusTestTags.SESSION_STATUS),
-    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(FocusSpacing.md, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(FocusSpacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier
+                .announced(live == LiveStatus.SESSION)
+                .testTag(FocusTestTags.SESSION_STATUS),
+        )
+        if (pinnedCountdown != null) {
+            Text(
+                text = pinnedCountdown,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .semantics { contentDescription = countdownDescription }
+                    .testTag(FocusTestTags.PINNED_REMAINING),
+            )
+        }
+    }
 }
 
+/** The sprout of a completed session. It sits with the scrolling content, under the ring in portrait. */
 @Composable
-private fun CompletedMessage(state: FocusUiState, live: LiveStatus, growth: () -> Float) {
+private fun CelebrationSprout(state: FocusUiState, growth: () -> Float) {
     if (state.status != FocusStatus.COMPLETED) return
     Sprout(
         growth = growth,
@@ -461,6 +626,12 @@ private fun CompletedMessage(state: FocusUiState, live: LiveStatus, growth: () -
         leafColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.testTag(FocusTestTags.CELEBRATION),
     )
+}
+
+/** The completion line, pinned with the actions like the running and paused status. */
+@Composable
+private fun CompletedMessage(state: FocusUiState, live: LiveStatus) {
+    if (state.status != FocusStatus.COMPLETED) return
     Text(
         text = stringResource(R.string.focus_completed_message),
         style = MaterialTheme.typography.titleMedium,
@@ -678,6 +849,7 @@ private fun PreviewScreen(state: FocusUiState) {
     FocusScreen(
         state = state,
         onPresetSelected = {},
+        onTagSelected = {},
         onStartClicked = {},
         onPauseClicked = {},
         onResumeClicked = {},

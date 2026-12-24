@@ -18,6 +18,7 @@ import org.synchz.focusgarden.core.data.room.FocusDatabase
 import org.synchz.focusgarden.core.data.room.RepositoryMetaEntity
 import org.synchz.focusgarden.core.data.room.StoredCodes
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.SessionStatus
 
@@ -66,6 +67,17 @@ class FocusDaoTest {
         assertNull(dao.activeSession())
         dao.putActiveSession(active(1))
         assertEquals(active(1), dao.activeSession())
+    }
+
+    @Test
+    fun everyTagCodeRoundTripsInBothSessionTables() = runBlocking<Unit> {
+        FocusTag.entries.forEachIndexed { index, tag ->
+            val code = StoredCodes.tagCode(tag)
+            dao.putActiveSession(active(index + 1L).copy(tag = code))
+            assertEquals(tag, dao.activeSession()?.toDomainOrNull()?.tag)
+            dao.insertCompleted(completed(index + 1L).copy(tag = code))
+        }
+        assertEquals(FocusTag.entries, dao.completedSessions().map { it.toDomainOrNull()?.tag })
     }
 
     @Test

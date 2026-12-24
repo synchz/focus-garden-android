@@ -15,6 +15,7 @@ import org.junit.Test
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.RepositoryStatus
 import org.synchz.focusgarden.core.domain.SessionMutationResult
@@ -285,6 +286,51 @@ abstract class FocusRepositoryContractTest {
         assertEquals(s.startedAtEpochMillis, active()?.startedAtEpochMillis)
         assertNull(repository.completeIfExpired().ok())
         assertNull(repository.state.value.interruptedSession)
+    }
+
+    // Tags
+
+    @Test
+    fun aSessionStartedWithoutATagIsGeneral() = runBlocking<Unit> {
+        val s = repository.startSession(FocusPreset.MINUTES_1).ok()
+        assertEquals(FocusTag.GENERAL, s.tag)
+        advance(1)
+        assertEquals(FocusTag.GENERAL, repository.completeIfExpired().ok()?.tag)
+    }
+
+    @Test
+    fun theTagIsKeptThroughPauseResumeRestartAndCompletion() = runBlocking<Unit> {
+        val s = repository.startSession(FocusPreset.MINUTES_25, FocusTag.READING).ok()
+        assertEquals(FocusTag.READING, s.tag)
+        advance(3)
+        repository.pauseSession(s.id).ok()
+        restart()
+        assertEquals(FocusTag.READING, active()?.tag)
+        repository.resumeSession(s.id).ok()
+        advance(30)
+        val record = repository.completeIfExpired().ok()!!
+        assertEquals(FocusTag.READING, record.tag)
+        restart()
+        assertEquals(FocusTag.READING, completed().single().tag)
+    }
+
+    @Test
+    fun startWhileActiveKeepsTheOriginalTag() = runBlocking<Unit> {
+        val first = repository.startSession(FocusPreset.MINUTES_25, FocusTag.STUDY).ok()
+        val second = repository.startSession(FocusPreset.MINUTES_25, FocusTag.CREATIVE).ok()
+        assertEquals(first, second)
+        assertEquals(FocusTag.STUDY, active()?.tag)
+    }
+
+    @Test
+    fun everyTagIsStoredAndReadBack() = runBlocking<Unit> {
+        for (tag in FocusTag.entries) {
+            repository.startSession(FocusPreset.MINUTES_1, tag).ok()
+            advance(1)
+            repository.completeIfExpired().ok()
+        }
+        restart()
+        assertEquals(FocusTag.entries, completed().map { it.tag })
     }
 
     // History fields

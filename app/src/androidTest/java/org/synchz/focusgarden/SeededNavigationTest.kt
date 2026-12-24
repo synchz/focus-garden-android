@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -35,6 +36,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.Timeout
 import org.synchz.focusgarden.core.data.FocusRepositoryFactory
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.RepositoryStatus
@@ -121,7 +123,7 @@ class SeededNavigationTest {
                 // FG-11: FocusRoute also needs the preferences ViewModel. Notifications stay off.
                 FocusPreferencesViewModel::class.java -> FocusPreferencesViewModel(FakeFocusPreferencesRepository())
                 GardenViewModel::class.java -> GardenViewModel(repository, SavedStateHandle())
-                HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones)
+                HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones, SavedStateHandle())
                 else -> error("unexpected $modelClass")
             } as T
         }
@@ -220,6 +222,40 @@ class SeededNavigationTest {
         composeRule.onNodeWithTag(HistoryTestTags.session(third))
             .assert(textContains("Dec 21, 2026 at 10:25"))
             .assert(textContains("25 min of focus"))
+    }
+
+    @Test
+    fun aTagChosenOnFocusIsStoredAndFiltersHistory() {
+        awaitReady()
+        complete(FocusPreset.MINUTES_15, today.minusDays(1), hour = 8)
+        showApp()
+        awaitStartEnabled()
+        composeRule.onNodeWithTag(FocusTestTags.tag(FocusTag.STUDY)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(FocusTestTags.START).performScrollTo().performClick()
+        awaitTag(FocusTestTags.PAUSE)
+        val sessionId = repository.state.value.activeSession!!.id
+        assertEquals(FocusTag.STUDY, repository.state.value.activeSession?.tag)
+
+        wallClock.now = at(today, 12, 25)
+        clock.now += FocusPreset.MINUTES_25.minutes * MINUTE
+        awaitTag(FocusTestTags.COMPLETED_MESSAGE)
+        assertEquals(FocusTag.STUDY, repository.state.value.completedSessions.single { it.id == sessionId }.tag)
+
+        composeRule.onNodeWithTag(AppTestTags.NAV_HISTORY).performClick()
+        awaitText(HistoryTestTags.LIFETIME_COUNT, "2")
+        val list = composeRule.onNodeWithTag(HistoryTestTags.LIST)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.STREAKS))
+        composeRule.onNodeWithTag(HistoryTestTags.STREAK_CURRENT).assertTextEquals("2 days")
+        list.performScrollToNode(hasTestTag(HistoryTestTags.tagFilter(FocusTag.STUDY)))
+        composeRule.onNodeWithTag(HistoryTestTags.tagFilter(FocusTag.STUDY)).performClick()
+        composeRule.waitForIdle()
+        list.performScrollToNode(hasTestTag(HistoryTestTags.FILTER_SUMMARY))
+        composeRule.onNodeWithTag(HistoryTestTags.FILTER_SUMMARY).assertTextContains("1 session,", substring = true)
+        list.performScrollToNode(hasTestTag(HistoryTestTags.session(sessionId)))
+        composeRule.onNodeWithTag(HistoryTestTags.session(sessionId)).assertTextContains("Tag: Study", substring = true)
+        // The General session from yesterday is filtered out.
+        val otherId = repository.state.value.completedSessions.single { it.id != sessionId }.id
+        composeRule.onNodeWithTag(HistoryTestTags.session(otherId)).assertDoesNotExist()
     }
 
     @Test

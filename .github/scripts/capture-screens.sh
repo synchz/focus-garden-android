@@ -69,6 +69,8 @@ LAST_DUMP=""
 DIAG_FILES=""
 APP_FAULT=""
 FOCUS_FAIL=""
+FRESH_FAIL=""
+FRESH_DIAG=""
 
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
@@ -79,7 +81,76 @@ SHOTS=0
 
 log() { echo "$*" | tee -a "$LOG"; }
 
+# Every adb call is bounded: the emulator sometimes stops answering adb and uiautomator for many minutes,
+# and an unbounded call then hangs the job until the CI job limit cancels it. "timeout -k" sends SIGTERM
+# at the limit and SIGKILL after the grace period, so a call that ignores SIGTERM ends too: the wrapper
+# then sees exit 137 instead of 124 and treats both as a timeout. A timeout is logged as a NOTE (with the
+# raw exit code) and returns 124, so the caller's error path applies.
+# Only read-only calls are retried, once: those listed in adb_read_only (an allowlist, so a call that is
+# not listed is never retried). A call that changes device or app state ("input tap", "input swipe",
+# "input keyevent", "input text", "am force-stop", "am start", "pm clear", "settings put", "wm" or
+# "cmd window" user-rotation, "cmd uimode night yes|no", "install", "rm", "screenrecord", "pkill") may
+# still have run on the device after it timed out, so a retry could tap twice, start the activity again
+# or clear the app again behind the caller's back. Its first timeout returns 124 at once. (fresh_app
+# itself starts a timed out "am start -W" once more after a force-stop, unless the app shows its own ANR
+# or crash dialog or the focused window cannot be read; see there.)
+# CAPTURE_ADB_TIMEOUT and CAPTURE_ADB_KILL_AFTER override the per call limit and the kill grace period
+# (seconds; defaults 60 and 10), so the self test (test-capture-screens.sh) can run with short limits.
+# ADB_RETRIES=0 turns the retry off for read-only calls too (cleanup, the screenrecord call).
+# stdout of each attempt goes to a temp file and is passed on only for an attempt that did not time
+# out, so a retried "adb exec-out screencap -p > file" never leaves the bytes of two attempts in one file.
+# stderr is passed through as it is. NOTE lines go to the capture log and to the script's own stderr
+# (fd 3), never to the call's stdout.
+ADB_CALL_TIMEOUT="${CAPTURE_ADB_TIMEOUT:-60}"
+ADB_KILL_AFTER="${CAPTURE_ADB_KILL_AFTER:-10}"
+ADB_RETRIES=1
+exec 3>&2
+# adb_read_only <adb args>: succeeds only for the read-only calls that may be retried. "wm size" and
+# "cmd uimode night" count only without a value (a value would set it); "uiautomator dump" writes only
+# its own dump file, which the next dump overwrites.
+adb_read_only() {
+  case "${1:-}" in
+    exec-out) [ "${2:-}" = screencap ] ;;
+    pull) return 0 ;;
+    logcat) [ "${2:-}" = -d ] ;;
+    shell)
+      case "${2:-}" in
+        dumpsys | getprop | cat) return 0 ;;
+        uiautomator) [ "${3:-}" = dump ] ;;
+        settings) [ "${3:-}" = get ] ;;
+        wm) [ "${3:-}" = size ] && [ "$#" -eq 3 ] ;;
+        cmd) [ "${3:-} ${4:-}" = "uimode night" ] && [ "$#" -eq 4 ] ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+adb_bounded() {
+  local limit="$1" attempt=0 rc out retries=0
+  shift
+  if adb_read_only "$@"; then retries="$ADB_RETRIES"; fi
+  while :; do
+    out="$(mktemp "$WORK/adb-out.XXXXXX")"
+    rc=0
+    timeout -k "$ADB_KILL_AFTER" "$limit" adb "$@" > "$out" || rc=$?
+    if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ]; then
+      cat "$out"
+      rm -f "$out"
+      return "$rc"
+    fi
+    rm -f "$out"
+    echo "NOTE: adb $* timed out after ${limit}s (attempt $((attempt + 1)), exit $rc)" | tee -a "$LOG" >&3
+    if [ "$attempt" -ge "$retries" ]; then
+      return 124
+    fi
+    attempt=$((attempt + 1))
+  done
+}
+adb() { adb_bounded "$ADB_CALL_TIMEOUT" "$@"; }
+
 reset_device() {
+  # Cleanup must not hang either: shorter limit and no retry.
+  local ADB_CALL_TIMEOUT=20 ADB_RETRIES=0
   adb shell settings put system font_scale 1.0 || true
   adb shell wm user-rotation free >/dev/null 2>&1 || adb shell cmd window user-rotation free >/dev/null 2>&1 || true
   adb shell settings put system accelerometer_rotation 1 || true
@@ -276,14 +347,16 @@ scroll_up() {
   adb shell input swipe "$x" "$y1" "$x" "$y2" 400
 }
 
-# collect_diag <tag>: writes $LABEL-diag-<tag>.txt (focused window, resumed activity, filtered logcat,
-# head of the latest UI dump) and $LABEL-diag-<tag>.png. Every command is tolerant. Sets DIAG_FILES to
+# collect_diag <tag>: writes $LABEL-diag-<tag>.txt (the recorded failure reason: APP_FAULT, FOCUS_FAIL or
+# FRESH_FAIL with the failed command; focused window, resumed activity, filtered logcat, head of the
+# latest UI dump) and $LABEL-diag-<tag>.png. Every command is tolerant. Sets DIAG_FILES to
 # the names of the files that exist, for the manifest.
 collect_diag() {
   local tag="$1" txt png
   txt="$OUT/$LABEL-diag-$tag.txt"
   png="$OUT/$LABEL-diag-$tag.png"
   {
+    echo "== failure reason: ${APP_FAULT:-${FOCUS_FAIL:-${FRESH_FAIL:-none recorded}}}"
     echo "== dumpsys window (mCurrentFocus, mFocusedApp)"
     adb shell dumpsys window 2>&1 | grep -E 'mCurrentFocus|mFocusedApp' || true
     echo "== dumpsys activity activities (mResumedActivity, topResumedActivity)"
@@ -318,8 +391,9 @@ dismiss_system_dialog() {
   pkg="$(dialog_package "$focus")"
   if [ "$pkg" = "$PACKAGE" ]; then
     log "ERROR: $PACKAGE shows its own ANR or crash dialog (${focus})"
-    collect_diag "app-fault"
+    # Set before collect_diag, so the diagnostics name the fault as the failure reason.
     APP_FAULT="app ANR or crash dialog"
+    collect_diag "app-fault"
     return 1
   fi
   if dump_ui "$dump" && has_node "$dump" android:id/aerr_close; then
@@ -447,13 +521,130 @@ screenshot() {
   return 1
 }
 
-# Starts from a clean app state and the Focus screen on top.
+# fresh_app <diag tag>: starts from a clean app state and the Focus screen on top. The tag names the
+# diagnostics fresh_app collects itself (see FRESH_DIAG below).
 # Returns 1 when the app is in an ANR or crash dialog of its own or cannot be brought to the foreground.
+# Returns the exit code of the failing command (124 for a timeout, also when the call had to be killed
+# with exit 137) when force-stop, pm clear or the activity start (am start -W) fails, and sets FRESH_FAIL
+# to which command failed. A timed out am start -W is started once more (see below), so it fails only
+# when it fails twice. Callers use "if ! fresh_app",
+# which turns set -e off inside the function, so every step checks its result explicitly: otherwise a
+# successful am start would hide a pm clear that timed out, and the evidence would look valid for an
+# app whose data was not cleared. pm clear and am start -W can exit 0 while printing a failure
+# ("Failed", "Error: ...", "Status: timeout"); that output counts as a failure too.
 fresh_app() {
+  local rc out tag="${1:-fresh}"
+  FRESH_FAIL=""
+  FRESH_DIAG=""
   recover_foreground || return 1
-  adb shell am force-stop "$PACKAGE"
-  adb shell pm clear "$PACKAGE" >/dev/null
-  adb shell am start -W -n "$ACTIVITY" >/dev/null
+  rc=0
+  adb shell am force-stop "$PACKAGE" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FRESH_FAIL="am force-stop failed (exit $rc)"
+    log "ERROR: $FRESH_FAIL"
+    return "$rc"
+  fi
+  out="$(adb shell pm clear "$PACKAGE" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FRESH_FAIL="pm clear failed (exit $rc)"
+    log "ERROR: $FRESH_FAIL"
+    return "$rc"
+  fi
+  if echo "$out" | grep -qiE 'fail|error|exception'; then
+    FRESH_FAIL="pm clear reported a failure ($(echo "$out" | tr -d '\r' | tr '\n' ' ' | head -c 120))"
+    log "ERROR: $FRESH_FAIL"
+    return 1
+  fi
+  # The activity start gets exactly one more attempt, here and not in the adb wrapper (which never retries
+  # a state changing call), and only after a timeout: the wrapper returned 124 (also for a call killed
+  # with 137), or am start -W printed "Status: timeout". On the CI emulator the start is sometimes
+  # accepted and the process started, then killed with "remove task" and "failed to attach", and
+  # am start -W waits until the limit. Before the second start the app is force-stopped, so a half
+  # started process cannot linger and the second start begins from a stopped app. The data is not
+  # cleared again: the lost start ran on the data pm clear just cleared, and a second pm clear would be
+  # one more state changing call that can itself time out. Any other failure (an error exit, or output
+  # with "Error" or "Exception") fails at once, and a second failure of any kind fails closed with
+  # "failed twice" in FRESH_FAIL.
+  # Before that force-stop the focused window is read (dumpsys window, read-only), because the force-stop
+  # would remove an ANR or crash dialog of the app itself before anything saw it, and the second start
+  # could then succeed and hide the fault. That dialog is handled as everywhere else
+  # (dismiss_system_dialog): APP_FAULT is set, diagnostics are collected and fresh_app returns 1 without
+  # a force-stop or a second start. A dialog of another package (System UI, the launcher) is dismissed
+  # and the recovery goes on.
+  # The force-stop and the second start run only when the read confirmed that no app fault is showing.
+  # When the read is unavailable, the state is unknown, not healthy: the dumpsys call exited non-zero
+  # (including a timeout, 124, or 137 reported as 124, still failing after the wrapper's one read-only
+  # retry), or its output has no mCurrentFocus line at all (an empty or broken dumpsys). Then fresh_app
+  # collects diagnostics itself (and sets FRESH_DIAG, so the caller does not collect them again), sets
+  # FRESH_FAIL to an infrastructure verification failure naming the cause and returns 1, without the
+  # force-stop (which could erase an app ANR or crash dialog nobody saw) and without a second start.
+  # A successful read whose focus line is "mCurrentFocus=null" is an answer, not a failure: no window
+  # has focus, so no app dialog is visible, as in recover_foreground, and the recovery runs.
+  # stderr of the dumpsys call goes to a file, never into the focus text, and is logged on failure.
+  local attempt=1 why first timed_out focus wout wrc werr cause
+  while :; do
+    rc=0
+    out="$(adb shell am start -W -n "$ACTIVITY" 2>&1)" || rc=$?
+    why="" timed_out=0
+    if [ "$rc" -ne 0 ]; then
+      why="exit $rc"
+      first="am start -W failed ($why)"
+      [ "$rc" -eq 124 ] && timed_out=1
+    elif echo "$out" | grep -qiE 'error|exception|status: *timeout'; then
+      rc=1
+      why="$(echo "$out" | tr -d '\r' | grep -iE 'error|exception|status' | tr '\n' ' ' | head -c 120)"
+      first="am start -W reported a failure ($why)"
+      why="reported: $why"
+      if ! echo "$out" | grep -qiE 'error|exception'; then timed_out=1; fi
+    fi
+    [ -z "$why" ] && return 0
+    if [ "$attempt" -ge 2 ]; then
+      FRESH_FAIL="am start -W failed twice ($why)"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    if [ "$timed_out" -eq 0 ]; then
+      FRESH_FAIL="$first"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    werr="$WORK/dumpsys-window.err"
+    wrc=0
+    wout="$(adb shell dumpsys window 2> "$werr")" || wrc=$?
+    focus="$(printf '%s\n' "$wout" | grep mCurrentFocus | head -1 || true)"
+    cause=""
+    if [ "$wrc" -ne 0 ]; then
+      cause="dumpsys window exit $wrc"
+    elif [ -z "$focus" ]; then
+      cause="dumpsys window exit 0 with no mCurrentFocus line"
+    fi
+    if [ -n "$cause" ]; then
+      if [ -s "$werr" ]; then log "NOTE: dumpsys window stderr: $(tr -d '\r' < "$werr" | tr '\n' ' ' | head -c 200)"; fi
+      FRESH_FAIL="focused window unreadable after the timed out am start -W ($cause); app fault could not be ruled out"
+      log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
+      collect_diag "$tag-focus-unreadable"
+      FRESH_DIAG=1
+      return 1
+    fi
+    case "$focus" in
+      *"Not Responding"* | *"Application Error"*)
+        if ! dismiss_system_dialog "$focus"; then
+          FRESH_FAIL="am start -W timed out ($why) with the app's own ANR or crash dialog in focus"
+          log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
+          return 1
+        fi ;;
+      *"mCurrentFocus=null"*) log "NOTE: no focused window after the timed out am start -W (mCurrentFocus=null); no app dialog visible" ;;
+    esac
+    log "NOTE: am start -W timed out ($why); force-stopping the app and starting it once more"
+    rc=0
+    adb shell am force-stop "$PACKAGE" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      FRESH_FAIL="am force-stop after a timed out am start -W failed (exit $rc)"
+      log "ERROR: $FRESH_FAIL"
+      return "$rc"
+    fi
+    attempt=2
+  done
 }
 
 # Cancels a running session through the dialog. Best effort; the next configuration clears data anyway.
@@ -482,13 +673,17 @@ check_shot() {
   return 0
 }
 
-# config_failed <name> <orientation> <settings note>: records FAILED for an app fault (APP_FAULT) or an
-# app that could not be focused (FOCUS_FAIL), with no screenshots. Diagnostics come from the fault (or are
-# collected now). Force-stopping the app afterwards is cleanup so the next configuration does not meet the
+# config_failed <name> <orientation> <settings note>: records FAILED for an app fault (APP_FAULT), an
+# app that could not be focused (FOCUS_FAIL) or a failed force-stop, pm clear or start in fresh_app
+# (FRESH_FAIL, which names the command), with no screenshots. Diagnostics come from the fault or from
+# fresh_app (FRESH_DIAG), or are collected now. Force-stopping the app afterwards is cleanup so the next configuration does not meet the
 # same dialog; it does not make this configuration succeed.
 config_failed() {
-  local name="$1" want="$2" note="$3" why="${APP_FAULT:-$FOCUS_FAIL}"
-  if [ -z "$APP_FAULT" ]; then collect_diag "$name-focus"; fi
+  local name="$1" want="$2" note="$3" why
+  why="${APP_FAULT:-${FOCUS_FAIL:-${FRESH_FAIL:-unknown}}}"
+  if [ -z "$APP_FAULT" ] && [ -z "$FRESH_DIAG" ]; then
+    if [ -n "$FRESH_FAIL" ]; then collect_diag "$name-fresh"; else collect_diag "$name-focus"; fi
+  fi
   RESULTS+=("$name: FAILED ($why; $want expected; settings: $note; diag: $DIAG_FILES)")
   log "ERROR: $name failed: $why"
   adb shell am force-stop "$PACKAGE" || true
@@ -503,8 +698,10 @@ capture_config() {
   BAD_REASON=""
   APP_FAULT=""
   FOCUS_FAIL=""
+  FRESH_FAIL=""
+  FRESH_DIAG=""
   if [ -n "$SETTING_BAD" ]; then ok=0; reason="$SETTING_BAD"; fi
-  if ! fresh_app; then
+  if ! fresh_app "$name"; then
     config_failed "$name" "$want" "$note"
     return 0
   fi
@@ -573,9 +770,11 @@ record_completed() {
   log "recording $video: animation scale $scale, size ${rec_size:-device default}"
   APP_FAULT=""
   FOCUS_FAIL=""
-  if ! fresh_app; then
-    collect_diag "record-$suffix"
-    RESULTS+=("completed recording $suffix: WARNING no video, app not usable (${APP_FAULT:-${FOCUS_FAIL:-unknown}}; diag: $DIAG_FILES)")
+  FRESH_FAIL=""
+  FRESH_DIAG=""
+  if ! fresh_app "record-$suffix"; then
+    [ -n "$FRESH_DIAG" ] || collect_diag "record-$suffix"
+    RESULTS+=("completed recording $suffix: WARNING no video, app not usable (${APP_FAULT:-${FOCUS_FAIL:-${FRESH_FAIL:-unknown}}}; diag: $DIAG_FILES)")
     adb shell am force-stop "$PACKAGE" || true
     set_anim 0
     return 0
@@ -587,8 +786,9 @@ record_completed() {
     return 0
   fi
   adb shell rm -f "/sdcard/$video"
+  # Bounded above the recording's own time limit (not the 60 s per call limit) and not retried.
   # shellcheck disable=SC2086
-  adb shell screenrecord --time-limit "$RECORD_TIME_LIMIT" $rec_size "/sdcard/$video" &
+  ADB_RETRIES=0 adb_bounded "$((RECORD_TIME_LIMIT + 60))" shell screenrecord --time-limit "$RECORD_TIME_LIMIT" $rec_size "/sdcard/$video" &
   REC_PID=$!
   sleep 2
   tap_node "$dump" "$TAG_PRESET_ONE_MINUTE" || log "NOTE: 1 minute preset not found, using the default preset"

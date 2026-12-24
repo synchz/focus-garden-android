@@ -163,7 +163,7 @@ class FocusPreferencesTest {
             FocusGardenTheme {
                 FocusScreen(
                     state = FocusUiState(),
-                    onPresetSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
+                    onPresetSelected = {}, onTagSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
                     onCancelClicked = {}, onCancelConfirmed = {}, onCancelDismissed = {}, onDoneClicked = {},
                     onRetryClicked = {}, onInterruptionDismissed = {}, reduceMotion = false,
                     onPreferencesClicked = { opened++ },
@@ -186,7 +186,7 @@ class FocusPreferencesTest {
             FocusGardenTheme {
                 FocusScreen(
                     state = state,
-                    onPresetSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
+                    onPresetSelected = {}, onTagSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
                     onCancelClicked = {}, onCancelConfirmed = {}, onCancelDismissed = {}, onDoneClicked = {},
                     onRetryClicked = {}, onInterruptionDismissed = {}, reduceMotion = reduceMotion,
                     hapticsEnabled = hapticsEnabled,
@@ -225,7 +225,7 @@ class FocusPreferencesTest {
             FocusGardenTheme {
                 FocusScreen(
                     state = FocusUiState(status = FocusStatus.COMPLETED, remainingMillis = 0L, completionId = 7L),
-                    onPresetSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
+                    onPresetSelected = {}, onTagSelected = {}, onStartClicked = {}, onPauseClicked = {}, onResumeClicked = {},
                     onCancelClicked = {}, onCancelConfirmed = {}, onCancelDismissed = {}, onDoneClicked = {},
                     onRetryClicked = {}, onInterruptionDismissed = {}, reduceMotion = false,
                     hapticsEnabled = true,

@@ -51,4 +51,64 @@
         <item quantity="one">%d older session has no recorded date. It counts in the totals but not in the chart.</item>
         <item quantity="other">%d older sessions have no recorded date. They count in the totals but not in the chart.</item>
     </plurals>
+
+    <!-- FG-09: streaks -->
+    <string name="history_streaks_heading">Daily streak</string>
+    <string name="history_streak_current_label">Current streak</string>
+    <string name="history_streak_best_label">Best streak</string>
+    <plurals name="history_streak_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <string name="history_streak_keep_going">Finish a session today to keep your streak going.</string>
+    <string name="history_streak_done_today">You focused today. Nice work.</string>
+    <string name="history_streak_none">Finish a session today to start a streak.</string>
+
+    <!-- FG-09: filters -->
+    <string name="history_filter_window_label">Show</string>
+    <string name="history_filter_tag_label">Tag</string>
+    <string name="history_filter_window_7d">7D</string>
+    <string name="history_filter_window_30d">30D</string>
+    <string name="history_filter_window_all">All</string>
+    <string name="history_filter_window_7d_spoken">Last 7 days</string>
+    <string name="history_filter_window_30d_spoken">Last 30 days</string>
+    <string name="history_filter_window_all_spoken">All time</string>
+    <string name="history_filter_tag_all">All tags</string>
+    <string name="history_filter_selected">Selected</string>
+    <string name="history_filter_not_selected">Not selected</string>
+    <string name="history_filter_summary">%1$s, %2$s of focus</string>
+    <string name="history_no_match">No sessions match these filters.</string>
+    <string name="history_clear_filters">Show all sessions</string>
+
+    <!-- FG-09: tags, repeated from :feature:focus, which this module cannot see -->
+    <string name="history_tag_general">General</string>
+    <string name="history_tag_deep_work">Deep work</string>
+    <string name="history_tag_study">Study</string>
+    <string name="history_tag_reading">Reading</string>
+    <string name="history_tag_creative">Creative</string>
+    <string name="history_session_tag">Tag: %1$s</string>
+
+    <!-- FG-09: share summary. The text is built on the device and handed to the system share sheet. -->
+    <string name="history_share">Share summary</string>
+    <string name="history_share_chooser_title">Share your focus summary</string>
+    <string name="history_share_subject">Focus Garden summary</string>
+    <string name="history_share_unavailable">No app on this device can share text.</string>
+    <string name="history_summary_title">Focus Garden summary</string>
+    <string name="history_summary_generated_on">Generated on %1$s</string>
+    <string name="history_summary_all_time">All time: %1$s, %2$s of focus</string>
+    <string name="history_summary_current_streak">Current streak: %1$s</string>
+    <string name="history_summary_best_streak">Best streak: %1$s</string>
+    <string name="history_summary_last_7_days">Last 7 days:</string>
+    <string name="history_summary_day_line">%1$s: %2$s, %3$s</string>
+    <string name="history_summary_sessions_heading">Sessions (%1$s, %2$s): %3$s, %4$s of focus</string>
+    <string name="history_summary_no_sessions">No matching sessions.</string>
+    <string name="history_summary_session_line">- %1$s: %2$s, %3$s</string>
+    <plurals name="history_summary_more">
+        <item quantity="one">…and %d more</item>
+        <item quantity="other">…and %d more</item>
+    </plurals>
+    <string name="history_summary_all_tags">all tags</string>
+    <string name="history_summary_window_7d">last 7 days</string>
+    <string name="history_summary_window_30d">last 30 days</string>
+    <string name="history_summary_window_all">all time</string>
 </resources>

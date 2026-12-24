@@ -9,8 +9,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import android.database.sqlite.SQLiteException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -19,15 +21,18 @@ import org.synchz.focusgarden.core.data.room.ActiveSessionEntity
 import org.synchz.focusgarden.core.data.room.CompletedSessionEntity
 import org.synchz.focusgarden.core.data.room.FocusDatabase
 import org.synchz.focusgarden.core.data.room.MIGRATION_1_2
+import org.synchz.focusgarden.core.data.room.MIGRATION_2_3
 import org.synchz.focusgarden.core.data.room.RepositoryMetaEntity
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.SessionStatus
 
 /**
- * Creates a version 1 database from the exported `1.json`, inserts version 1 rows, runs
- * Migration(1, 2) and validates the result against the version 2 schema that the build exports.
- * Then opens the migrated file with the real database class and uses it.
+ * Creates a version 1 or 2 database from the exported `1.json` or `2.json`, inserts rows of that
+ * version, runs the migrations and validates the result against the exported schema of the target
+ * version (2 or 3). Then opens the migrated file with the real database class, which migrates on to
+ * the current version 3, and uses it.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -62,6 +67,29 @@ class MigrationTest {
             execSQL("INSERT INTO completed_session VALUES (2, 'MINUTES_1', 60000)")
             execSQL("INSERT INTO completed_session VALUES (3, 'MINUTES_UNKNOWN', 1000)")
             execSQL("INSERT INTO repository_meta VALUES (1, 9, 2)")
+            close()
+        }
+    }
+
+    /**
+     * A version 2 database with an active paused session, a completed row with every history
+     * field, a legacy row without history fields (as migrated from version 1) and a row with an
+     * unknown preset code.
+     */
+    private fun createVersion2WithRows() {
+        helper.createDatabase(name, 2).apply {
+            execSQL(
+                "INSERT INTO active_session (slot, sessionId, preset, status, accumulatedElapsedMillis, " +
+                    "lastResumeElapsedRealtimeMillis, lastResumeBootId, startedAtEpochMillis) " +
+                    "VALUES (1, 12, 15, 2, 60000, 5000, 7, 1700000000000)",
+            )
+            execSQL(
+                "INSERT INTO completed_session VALUES " +
+                    "(10, 25, 1500000, 1500000, 1000, 1501000, '2026-12-20', 'Europe/Berlin')",
+            )
+            execSQL("INSERT INTO completed_session VALUES (4, 50, 3000000, 3000000, NULL, NULL, NULL, NULL)")
+            execSQL("INSERT INTO completed_session VALUES (5, 0, 1000, 1000, NULL, NULL, NULL, NULL)")
+            execSQL("INSERT INTO repository_meta VALUES (1, 12, 10, 3, 25)")
             close()
         }
     }
@@ -203,6 +231,160 @@ class MigrationTest {
             assertEquals(SessionStatus.PAUSED, state.activeSession?.status)
         } finally {
             scope.cancel()
+            db.close()
+        }
+    }
+
+    // Version 2 to 3
+
+    @Test
+    fun exportedVersion2SchemaOpensWithVersion2Rows() {
+        createVersion2WithRows()
+        helper.runMigrationsAndValidate(name, 2, true).close()
+    }
+
+    @Test
+    fun migration2To3KeepsEveryRowAndTagsItGeneral() {
+        createVersion2WithRows()
+        val db = helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3)
+
+        assertEquals(
+            listOf(listOf<Long?>(1, 12, 15, 2, 60_000, 5_000, 7, 1_700_000_000_000, 1)),
+            db.longs(
+                "SELECT slot, sessionId, preset, status, accumulatedElapsedMillis, " +
+                    "lastResumeElapsedRealtimeMillis, lastResumeBootId, startedAtEpochMillis, tag " +
+                    "FROM active_session",
+            ),
+        )
+        assertEquals(
+            listOf(
+                listOf<Long?>(4, 50, 3_000_000, 3_000_000, null, null, 1),
+                listOf<Long?>(5, 0, 1_000, 1_000, null, null, 1),
+                listOf<Long?>(10, 25, 1_500_000, 1_500_000, 1_000, 1_501_000, 1),
+            ),
+            db.longs(
+                "SELECT sessionId, preset, plannedMillis, focusedMillis, startedAtEpochMillis, " +
+                    "recordedAtEpochMillis, tag FROM completed_session ORDER BY sessionId",
+            ),
+        )
+        db.query("SELECT recordedLocalDate, recordedZoneId FROM completed_session WHERE sessionId = 10").use {
+            it.moveToFirst()
+            assertEquals("2026-12-20", it.getString(0))
+            assertEquals("Europe/Berlin", it.getString(1))
+        }
+        assertEquals(
+            listOf(listOf<Long?>(1, 12, 10, 3, 25)),
+            db.longs(
+                "SELECT slot, lastIssuedSessionId, lastAcknowledgedCompletionId, " +
+                    "interruptedSessionId, interruptedPreset FROM repository_meta",
+            ),
+        )
+        db.close()
+    }
+
+    @Test
+    fun migration2To3KeepsTheSlotTriggers() {
+        createVersion2WithRows()
+        val db = helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3)
+        try {
+            assertEquals(
+                listOf(listOf<Long?>(4)),
+                db.longs("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"),
+            )
+            assertThrows(SQLiteException::class.java) {
+                db.execSQL(
+                    "INSERT INTO active_session (slot, sessionId, preset, status, accumulatedElapsedMillis, " +
+                        "lastResumeElapsedRealtimeMillis, lastResumeBootId, startedAtEpochMillis, tag) " +
+                        "VALUES (2, 13, 25, 1, 0, 0, NULL, NULL, 3)",
+                )
+            }
+            assertThrows(SQLiteException::class.java) {
+                db.execSQL("UPDATE repository_meta SET slot = 2")
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun theFullChainFrom1To3KeepsVersion1Rows() {
+        createVersion1WithRows()
+        val db = helper.runMigrationsAndValidate(name, 3, true, MIGRATION_1_2, MIGRATION_2_3)
+        assertEquals(
+            listOf(listOf<Long?>(9, 25, 2, 120_000, 1)),
+            db.longs("SELECT sessionId, preset, status, accumulatedElapsedMillis, tag FROM active_session"),
+        )
+        assertEquals(
+            listOf(
+                listOf<Long?>(1, 25, 1_500_000, null, 1),
+                listOf<Long?>(2, 1, 60_000, null, 1),
+                listOf<Long?>(3, 0, 1_000, null, 1),
+            ),
+            db.longs(
+                "SELECT sessionId, preset, focusedMillis, recordedAtEpochMillis, tag " +
+                    "FROM completed_session ORDER BY sessionId",
+            ),
+        )
+        assertEquals(
+            listOf(listOf<Long?>(4)),
+            db.longs("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"),
+        )
+        db.close()
+    }
+
+    @Test
+    fun theRepositoryReadsAVersion2DatabaseAsGeneralAndStoresNewTags() = runBlocking<Unit> {
+        createVersion2WithRows()
+        helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3).close()
+        val clock = org.synchz.focusgarden.core.domain.testing.FakeClock(start = 6_000L)
+        val db = fileDatabase(context, name)
+        val scope = newScope()
+        try {
+            val repository = RoomFocusRepository(
+                db,
+                clock,
+                org.synchz.focusgarden.core.domain.testing.FakeWallClock(),
+                org.synchz.focusgarden.core.domain.testing.FakeBootIdentity(7L),
+                org.synchz.focusgarden.core.domain.testing.FakeZoneProvider(),
+                scope,
+            )
+            repository.retry().ok()
+            val state = repository.state.value
+            // The unknown preset row is still unreadable: the tag change rescues nothing.
+            assertEquals(1, state.unreadableCompletedCount)
+            assertEquals(listOf(4L, 10L), state.completedSessions.map { it.id })
+            assertEquals(listOf(FocusTag.GENERAL, FocusTag.GENERAL), state.completedSessions.map { it.tag })
+            assertEquals(FocusTag.GENERAL, state.activeSession?.tag)
+            assertEquals(3L, state.interruptedSession?.sessionId)
+
+            // Finish the migrated session, then a new tagged one is stored with its tag.
+            repository.cancelActiveSession(12L).ok()
+            val tagged = repository.startSession(FocusPreset.MINUTES_1, FocusTag.CREATIVE).ok()
+            assertEquals(13L, tagged.id)
+            assertEquals(5, db.focusDao().activeSession()?.tag)
+            clock.now += 60_000L
+            assertEquals(FocusTag.CREATIVE, repository.completeIfExpired().ok()?.tag)
+            assertEquals(5, db.focusDao().completedSessions().single { it.sessionId == 13L }.tag)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test
+    fun aFreshVersion3DatabaseDefaultsTheTagAndHasTheTriggers() = runBlocking<Unit> {
+        val db = fileDatabase(context, name)
+        try {
+            val sql = db.openHelper.writableDatabase
+            assertEquals(
+                listOf(listOf<Long?>(4)),
+                sql.longs("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"),
+            )
+            // A writer that leaves the column out gets the General code.
+            sql.execSQL("INSERT INTO completed_session (sessionId, preset, plannedMillis, focusedMillis) VALUES (1, 25, 1500000, 1500000)")
+            assertEquals(FocusTag.GENERAL, db.focusDao().completedSessions().single().toDomainOrNull()?.tag)
+            assertEquals(3, sql.version)
+        } finally {
             db.close()
         }
     }

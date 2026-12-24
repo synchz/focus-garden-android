@@ -19,6 +19,8 @@ import java.time.LocalDate
  * the time it was written. Computed once and never recomputed, so a later zone change does not move
  * a record to another day.
  * @property recordedZoneId The id of the zone used for [recordedLocalDate].
+ * @property tag The label of the session, copied from the [ActiveSession]. [FocusTag.GENERAL] for a
+ * record written before tags existed (database version 2 and earlier).
  */
 data class CompletedSession(
     val id: Long,
@@ -29,4 +31,5 @@ data class CompletedSession(
     val recordedAtEpochMillis: Long? = null,
     val recordedLocalDate: LocalDate? = null,
     val recordedZoneId: String? = null,
+    val tag: FocusTag = FocusTag.DEFAULT,
 )

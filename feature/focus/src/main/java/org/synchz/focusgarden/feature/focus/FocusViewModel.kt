@@ -23,6 +23,7 @@ import org.synchz.focusgarden.core.domain.Clock
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.RepositoryError
 import org.synchz.focusgarden.core.domain.RepositoryResult
@@ -55,6 +56,9 @@ class FocusViewModel internal constructor(
     ) : this(repository, clock, DEFAULT_TICK_INTERVAL_MILLIS)
 
     private val selectedPreset = MutableStateFlow(FocusUiState().selectedPreset)
+
+    /** The tag for the next session. An active session shows its own stored tag instead. */
+    private val selectedTag = MutableStateFlow(FocusTag.DEFAULT)
 
     /**
      * The session the open cancel confirmation is about. Held here, not in the composition, so the
@@ -93,14 +97,20 @@ class FocusViewModel internal constructor(
             }
         }
 
+    /** The choices for the next session, combined so [uiState] stays within five flows. */
+    private val selection = combine(selectedPreset, selectedTag) { preset, tag -> preset to tag }
+
     val uiState: StateFlow<FocusUiState> = combine(
-        selectedPreset,
+        selection,
         repository.state,
         pendingCancelSessionId,
         clockReadings,
         operationError,
-    ) { preset, repositoryState, pendingCancelId, now, error ->
-        buildState(preset, repositoryState, pendingCancelId, now).copy(
+    ) { (preset, tag), repositoryState, pendingCancelId, now, error ->
+        val state = buildState(preset, repositoryState, pendingCancelId, now)
+        state.copy(
+            // The active session's tag wins over the choice for the next one.
+            selectedTag = repositoryState.activeSession?.tag ?: tag,
             interruptedSessionId = repositoryState.interruptedSession?.sessionId,
             operationError = error,
         )
@@ -169,6 +179,16 @@ class FocusViewModel internal constructor(
         onCompletionDismissed()
     }
 
+    /**
+     * Chooses the tag of the next session. Ignored while a session is active, whose tag is fixed.
+     * If a completion is still on screen this acknowledges it, like choosing a length.
+     */
+    fun onTagSelected(tag: FocusTag) {
+        if (repository.state.value.activeSession != null) return
+        selectedTag.update { tag }
+        onCompletionDismissed()
+    }
+
     /** Acknowledges the completion on screen, if any, so the screen returns to Idle. */
     fun onCompletionDismissed() {
         viewModelScope.launch {
@@ -201,9 +221,10 @@ class FocusViewModel internal constructor(
         // Not while loading or after a failed load: there is nothing to start on yet.
         if (repository.state.value.status != RepositoryStatus.Ready) return
         val preset = selectedPreset.value
+        val tag = selectedTag.value
         pendingCancelSessionId.value = null
         operationError.value = null
-        viewModelScope.launch { call(FocusOperation.START) { repository.startSession(preset) } }
+        viewModelScope.launch { call(FocusOperation.START) { repository.startSession(preset, tag) } }
     }
 
     /** [sessionId] is the session the screen showed. A different active session is not touched. */

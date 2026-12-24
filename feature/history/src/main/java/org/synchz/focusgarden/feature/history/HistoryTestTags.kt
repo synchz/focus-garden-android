@@ -1,6 +1,8 @@
 package org.synchz.focusgarden.feature.history
 
 import java.time.LocalDate
+import org.synchz.focusgarden.core.domain.FocusTag
+import org.synchz.focusgarden.core.domain.HistoryDateWindow
 
 /** Test tags for the History screen, so UI tests can find each element. */
 object HistoryTestTags {
@@ -45,6 +47,30 @@ object HistoryTestTags {
     /** The notice that some sessions have no recorded date. */
     const val UNKNOWN_DATE_NOTICE = "history_unknown_date_notice"
 
+    /** The streak card. */
+    const val STREAKS = "history_streaks"
+
+    /** The current streak value. Its text is for example "3 days". */
+    const val STREAK_CURRENT = "history_streak_current"
+
+    /** The best streak value. */
+    const val STREAK_BEST = "history_streak_best"
+
+    /** The filter chips above the session list. */
+    const val FILTERS = "history_filters"
+
+    /** The count and focus time of the sessions that match the filters. */
+    const val FILTER_SUMMARY = "history_filter_summary"
+
+    /** The message shown when the filters hide every session. */
+    const val NO_MATCH = "history_no_match"
+
+    /** The button in [NO_MATCH] that clears the filters. */
+    const val CLEAR_FILTERS = "history_clear_filters"
+
+    /** The Share summary button. */
+    const val SHARE = "history_share"
+
     private const val BAR_PREFIX = "history_bar_"
     private const val BAR_FILL_PREFIX = "history_bar_fill_"
     private const val SESSION_PREFIX = "history_session_"
@@ -61,4 +87,10 @@ object HistoryTestTags {
 
     /** Tag of the list row for session [sessionId]. */
     fun session(sessionId: Long): String = SESSION_PREFIX + sessionId
+
+    /** Tag of the date window chip for [window], for example history_window_LAST_7_DAYS. */
+    fun window(window: HistoryDateWindow): String = "history_window_" + window.name
+
+    /** Tag of the tag filter chip for [tag], or history_tag_filter_ALL for every tag. */
+    fun tagFilter(tag: FocusTag?): String = "history_tag_filter_" + (tag?.name ?: "ALL")
 }

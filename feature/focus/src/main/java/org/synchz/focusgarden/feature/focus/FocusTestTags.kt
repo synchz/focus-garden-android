@@ -1,6 +1,7 @@
 package org.synchz.focusgarden.feature.focus
 
 import org.synchz.focusgarden.core.domain.FocusPreset
+import org.synchz.focusgarden.core.domain.FocusTag
 
 /** Test tags for the Focus screen, so UI tests can find each element. */
 object FocusTestTags {
@@ -14,6 +15,12 @@ object FocusTestTags {
 
     /** The mm:ss remaining time text. The CI smoke script reads it. */
     const val REMAINING = "focus_remaining"
+
+    /**
+     * The compact mm:ss copy of [REMAINING] in the pinned status line. Present only while a session
+     * is running or paused and the ring's digits are not entirely on screen.
+     */
+    const val PINNED_REMAINING = "focus_pinned_remaining"
 
     /** Text showing that a session is running or paused. */
     const val SESSION_STATUS = "focus_session_status"
@@ -51,6 +58,15 @@ object FocusTestTags {
     /** The row that holds the main controls. */
     const val CONTROLS = "focus_controls"
 
+    /** The pinned area under the content: the status line and the controls. */
+    const val ACTIONS = "focus_actions"
+
+    /** The scrolling content above the pinned actions: title, presets, tags, ring and notices. */
+    const val CONTENT = "focus_content"
+
+    /** The group of tag chips. */
+    const val TAGS = "focus_tags"
+
     /** The top bar button that opens the preferences sheet. */
     const val PREFERENCES_BUTTON = "focus_preferences_button"
 
@@ -76,7 +92,11 @@ object FocusTestTags {
     const val PREFERENCES_CLOSE = "focus_preferences_close"
 
     private const val PRESET_PREFIX = "focus_preset_"
+    private const val TAG_PREFIX = "focus_tag_"
 
     /** Tag of the chip for [preset]. */
     fun preset(preset: FocusPreset): String = PRESET_PREFIX + preset.name
+
+    /** Tag of the chip for [tag], for example focus_tag_DEEP_WORK. */
+    fun tag(tag: FocusTag): String = TAG_PREFIX + tag.name
 }

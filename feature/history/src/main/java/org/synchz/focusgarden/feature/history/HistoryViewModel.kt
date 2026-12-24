@@ -1,5 +1,6 @@
 package org.synchz.focusgarden.feature.history
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,6 +23,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.FocusTag
+import org.synchz.focusgarden.core.domain.HistoryDateWindow
+import org.synchz.focusgarden.core.domain.HistoryFilter
+import org.synchz.focusgarden.core.domain.HistoryRules
+import org.synchz.focusgarden.core.domain.HistorySummary
 import org.synchz.focusgarden.core.domain.RepositoryResult
 import org.synchz.focusgarden.core.domain.RepositoryStatus
 import org.synchz.focusgarden.core.domain.WallClock
@@ -37,13 +43,25 @@ import org.synchz.focusgarden.core.domain.ZoneProvider
  * [MAX_CHECK_INTERVAL_MILLIS], so a changed clock or zone is noticed too), and at once when
  * [onCalendarMayHaveChanged] is called: on resume and on the system date, time and zone change
  * broadcasts. The wall clock only picks the chart window; it never changes a record or a duration.
+ *
+ * The list filter (date window and tag) is kept in [savedStateHandle], so it survives recreation
+ * and process death. It limits the session list and the shared summary only. Filtering and sharing
+ * never write to the repository.
  */
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
     private val repository: FocusSessionRepository,
     private val wallClock: WallClock,
     private val zoneProvider: ZoneProvider,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    /** The list filter, read from saved names. An unknown saved name falls back to the default. */
+    private val filter: Flow<HistoryFilter> = combine(
+        savedStateHandle.getStateFlow<String?>(KEY_WINDOW, null),
+        savedStateHandle.getStateFlow<String?>(KEY_TAG, null),
+    ) { window, tag -> filterOf(window, tag) }
+        .distinctUntilChanged()
 
     /** Bumped to read the calendar again at once. */
     private val calendarChecks = MutableStateFlow(0)
@@ -53,8 +71,8 @@ class HistoryViewModel @Inject constructor(
         .flatMapLatest { calendarTicks() }
         .distinctUntilChanged()
 
-    val uiState: StateFlow<HistoryUiState> = combine(repository.state, calendar) { state, reading ->
-        HistoryUiState.from(state, reading.today, reading.zone)
+    val uiState: StateFlow<HistoryUiState> = combine(repository.state, calendar, filter) { state, reading, filter ->
+        HistoryUiState.from(state, reading.today, reading.zone, filter)
     }
         .distinctUntilChanged()
         .stateIn(
@@ -63,6 +81,35 @@ class HistoryViewModel @Inject constructor(
             // Loading, not Empty: nothing is known until the repository has read its data.
             initialValue = HistoryUiState.Loading,
         )
+
+    /** Shows the sessions of [window] only. */
+    fun onWindowSelected(window: HistoryDateWindow) {
+        savedStateHandle[KEY_WINDOW] = window.name
+    }
+
+    /** Shows the sessions with [tag] only, or every tag when it is null. */
+    fun onTagFilterSelected(tag: FocusTag?) {
+        savedStateHandle[KEY_TAG] = tag?.name
+    }
+
+    /** Back to every session: all time and every tag. */
+    fun onFiltersCleared() {
+        savedStateHandle[KEY_WINDOW] = null
+        savedStateHandle[KEY_TAG] = null
+    }
+
+    /**
+     * The summary to share, built now from the repository's committed state, today's date read
+     * from the injected clocks and the current filter. Null while the history is not loaded, so
+     * nothing incomplete is ever shared. Pure reading: nothing is written or sent.
+     */
+    fun summary(): HistorySummary? {
+        val state = repository.state.value
+        if (state.status != RepositoryStatus.Ready) return null
+        val today = HistoryRules.today(wallClock, zoneProvider)
+        val current = filterOf(savedStateHandle[KEY_WINDOW], savedStateHandle[KEY_TAG])
+        return HistorySummary.of(HistoryRules.derive(state, today), current, today)
+    }
 
     /** Loads the stored data again after a failed load. The state follows the repository. */
     fun retry() {
@@ -117,6 +164,15 @@ class HistoryViewModel @Inject constructor(
 
     internal companion object {
         private const val STOP_TIMEOUT_MILLIS = 5_000L
+
+        /** Saved state keys. The values are enum names, so they stay readable across versions. */
+        const val KEY_WINDOW = "history_filter_window"
+        const val KEY_TAG = "history_filter_tag"
+
+        fun filterOf(windowName: String?, tagName: String?): HistoryFilter = HistoryFilter(
+            window = HistoryDateWindow.entries.firstOrNull { it.name == windowName } ?: HistoryDateWindow.ALL,
+            tag = FocusTag.entries.firstOrNull { it.name == tagName },
+        )
 
         /** Longest wait between two calendar reads, so clock and zone changes are noticed. */
         const val MAX_CHECK_INTERVAL_MILLIS = 60_000L

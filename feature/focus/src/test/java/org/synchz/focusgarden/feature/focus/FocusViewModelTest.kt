@@ -32,6 +32,7 @@ import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
 import org.synchz.focusgarden.core.domain.FocusRules
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.RepositoryError
@@ -96,13 +97,17 @@ class FocusViewModelTest {
             return RepositoryResult.Success(body())
         }
 
-        override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+        /** Every tag passed to [startSession], in call order. */
+        val startedTags = mutableListOf<FocusTag>()
+
+        override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> =
             op("start") {
+                startedTags += tag
                 reconcile()
                 snapshot.value.activeSession ?: run {
                     createdCount++
                     val started = FocusRules.start(
-                        createdCount.toLong(), preset, clock.elapsedRealtimeMillis(),
+                        createdCount.toLong(), preset, clock.elapsedRealtimeMillis(), tag = tag,
                     )
                     snapshot.value = snapshot.value.copy(
                         activeSession = started,
@@ -1032,5 +1037,110 @@ class FocusViewModelTest {
 
         assertEquals(4L, viewModel.uiState.value.interruptedSessionId)
         assertEquals(FocusOperation.DISMISS_NOTICE, viewModel.uiState.value.operationError)
+    }
+
+    // Tags
+
+    @Test
+    fun theInitialTagIsGeneralWithEveryTagOffered() = runTest {
+        val state = createViewModel().uiState.value
+        assertEquals(FocusTag.entries, state.tags)
+        assertEquals(FocusTag.GENERAL, state.selectedTag)
+    }
+
+    @Test
+    fun selectingATagUpdatesTheIdleState() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onTagSelected(FocusTag.CREATIVE)
+        assertEquals(FocusTag.CREATIVE, viewModel.uiState.value.selectedTag)
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+    }
+
+    @Test
+    fun startingPassesTheSelectedTagToTheRepository() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onTagSelected(FocusTag.DEEP_WORK)
+        viewModel.onStartClicked()
+        assertEquals(listOf(FocusTag.DEEP_WORK), repository.startedTags)
+        assertEquals(FocusTag.DEEP_WORK, repository.state.value.activeSession?.tag)
+        assertEquals(FocusTag.DEEP_WORK, viewModel.uiState.value.selectedTag)
+    }
+
+    @Test
+    fun startingWithoutChoosingUsesGeneral() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onStartClicked()
+        assertEquals(listOf(FocusTag.GENERAL), repository.startedTags)
+    }
+
+    @Test
+    fun anActiveSessionShowsItsOwnTagNotTheChoice() = runTest {
+        // A session started elsewhere (or before recreation) with Study.
+        repository.startSession(FocusPreset.MINUTES_25, FocusTag.STUDY)
+        val viewModel = createViewModel()
+        assertEquals(FocusStatus.RUNNING, viewModel.uiState.value.status)
+        assertEquals(FocusTag.STUDY, viewModel.uiState.value.selectedTag)
+    }
+
+    @Test
+    fun aRecreatedViewModelShowsTheStoredSessionTag() = runTest {
+        val first = newViewModel()
+        val collector = startCollecting(first)
+        first.onTagSelected(FocusTag.READING)
+        first.onStartClicked()
+        first.tapPause()
+        unsubscribe(collector)
+
+        val second = createViewModel()
+        assertEquals(FocusStatus.PAUSED, second.uiState.value.status)
+        assertEquals(FocusTag.READING, second.uiState.value.selectedTag)
+    }
+
+    @Test
+    fun selectingATagWhileASessionIsActiveIsIgnored() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onTagSelected(FocusTag.STUDY)
+        viewModel.onStartClicked()
+        viewModel.onTagSelected(FocusTag.CREATIVE)
+        assertEquals(FocusTag.STUDY, viewModel.uiState.value.selectedTag)
+        viewModel.tapPause()
+        viewModel.onTagSelected(FocusTag.CREATIVE)
+        assertEquals(FocusTag.STUDY, viewModel.uiState.value.selectedTag)
+        assertEquals(FocusTag.STUDY, repository.state.value.activeSession?.tag)
+    }
+
+    @Test
+    fun theChoiceIsBackAfterCancelAndUsableAfterCompletion() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPresetSelected(FocusPreset.MINUTES_1)
+        viewModel.onTagSelected(FocusTag.READING)
+        viewModel.onStartClicked()
+        viewModel.tapCancel()
+        viewModel.onCancelConfirmed()
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertEquals(FocusTag.READING, viewModel.uiState.value.selectedTag)
+
+        viewModel.onStartClicked()
+        passTime(61_000L)
+        assertEquals(FocusStatus.COMPLETED, viewModel.uiState.value.status)
+        assertEquals(FocusTag.READING, repository.state.value.completedSessions.last().tag)
+        // Choosing a tag on the completion screen dismisses it, like choosing a length.
+        viewModel.onTagSelected(FocusTag.GENERAL)
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertEquals(FocusTag.GENERAL, viewModel.uiState.value.selectedTag)
+    }
+
+    @Test
+    fun aFailedStartKeepsTheSelectedTag() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onTagSelected(FocusTag.CREATIVE)
+        repository.failing += "start"
+        viewModel.onStartClicked()
+        assertEquals(FocusOperation.START, viewModel.uiState.value.operationError)
+        assertEquals(FocusStatus.IDLE, viewModel.uiState.value.status)
+        assertEquals(FocusTag.CREATIVE, viewModel.uiState.value.selectedTag)
+        repository.failing -= "start"
+        viewModel.onStartClicked()
+        assertEquals(listOf(FocusTag.CREATIVE), repository.startedTags)
     }
 }

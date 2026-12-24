@@ -233,7 +233,7 @@ class DemoScreenshotTest {
                 // FG-11: FocusRoute also needs the preferences ViewModel. Notifications stay off.
                 FocusPreferencesViewModel::class.java -> FocusPreferencesViewModel(FakeFocusPreferencesRepository())
                 GardenViewModel::class.java -> GardenViewModel(repository, SavedStateHandle())
-                HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones)
+                HistoryViewModel::class.java -> HistoryViewModel(repository, wallClock, zones, SavedStateHandle())
                 else -> error("unexpected $modelClass")
             } as T
         }

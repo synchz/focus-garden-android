@@ -1,9 +1,21 @@
 package org.synchz.focusgarden.feature.history
 
+import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +71,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.LocalTime
 import org.synchz.focusgarden.core.domain.DailyFocusBucket
+import org.synchz.focusgarden.core.domain.FocusStreaks
+import org.synchz.focusgarden.core.domain.FocusTag
+import org.synchz.focusgarden.core.domain.HistoryDateWindow
+import org.synchz.focusgarden.core.domain.HistoryFilter
 import org.synchz.focusgarden.core.domain.HistoryRules
 
 /** Duration of a bar height change. Nothing moves with reduced motion. */
@@ -86,10 +102,21 @@ fun HistoryRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onCalendarMayHaveChanged() }
     // Midnight, a set clock or a new zone while the screen is shown.
     CalendarChangeEffect(viewModel::onCalendarMayHaveChanged)
+    val context = LocalContext.current
     HistoryScreen(
         state = state,
         onStartFocusing = onStartFocusing,
         onRetry = viewModel::retry,
+        onWindowSelected = viewModel::onWindowSelected,
+        onTagFilterSelected = viewModel::onTagFilterSelected,
+        onClearFilters = viewModel::onFiltersCleared,
+        onShare = {
+            // Built from the committed state at the moment of the tap. Null while not loaded.
+            val summary = viewModel.summary()
+            if (summary != null && !ShareSummary.share(context, summary)) {
+                Toast.makeText(context, R.string.history_share_unavailable, Toast.LENGTH_LONG).show()
+            }
+        },
         reduceMotion = rememberReduceMotion(),
         modifier = modifier,
     )
@@ -100,14 +127,22 @@ fun HistoryRoute(
  * with Retry, or the loaded history: lifetime totals, the seven day chart and the completed
  * sessions (or, before the first one, zero totals, seven zero bars and a Start focusing button).
  *
- * Everything scrolls and text wraps, so the screen holds at large font scales. With [reduceMotion]
- * bar heights change without animation.
+ * A loaded history with sessions also shows the daily streaks, the date window and tag filters of
+ * the session list, and a Share summary button that hands a plain-text summary to the system share
+ * sheet. Totals, streaks and the chart are never filtered.
+ *
+ * Everything scrolls, text wraps and chips wrap, so the screen holds at large font scales. With
+ * [reduceMotion] bar heights change without animation.
  */
 @Composable
 fun HistoryScreen(
     state: HistoryUiState,
     onStartFocusing: () -> Unit,
     onRetry: () -> Unit,
+    onWindowSelected: (HistoryDateWindow) -> Unit,
+    onTagFilterSelected: (FocusTag?) -> Unit,
+    onClearFilters: () -> Unit,
+    onShare: () -> Unit,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -116,7 +151,13 @@ fun HistoryScreen(
             when (state) {
                 HistoryUiState.Loading -> CenteredColumn { Loading() }
                 is HistoryUiState.Failed -> CenteredColumn { Failed(state, onRetry) }
-                is HistoryUiState.Ready -> Loaded(state, onStartFocusing, reduceMotion)
+                is HistoryUiState.Ready -> Loaded(
+                    state = state,
+                    onStartFocusing = onStartFocusing,
+                    actions = FilterActions(onWindowSelected, onTagFilterSelected, onClearFilters),
+                    onShare = onShare,
+                    reduceMotion = reduceMotion,
+                )
             }
         }
     }
@@ -187,8 +228,21 @@ private fun Failed(state: HistoryUiState.Failed, onRetry: () -> Unit) {
     }
 }
 
+/** The filter events, grouped so the list builder stays readable. */
+private class FilterActions(
+    val onWindowSelected: (HistoryDateWindow) -> Unit,
+    val onTagFilterSelected: (FocusTag?) -> Unit,
+    val onClearFilters: () -> Unit,
+)
+
 @Composable
-private fun Loaded(state: HistoryUiState.Ready, onStartFocusing: () -> Unit, reduceMotion: Boolean) {
+private fun Loaded(
+    state: HistoryUiState.Ready,
+    onStartFocusing: () -> Unit,
+    actions: FilterActions,
+    onShare: () -> Unit,
+    reduceMotion: Boolean,
+) {
     val locale = LocalConfiguration.current.locales[0]
     val formats = remember(locale) { HistoryFormats(locale) }
     val itemModifier = Modifier
@@ -230,10 +284,23 @@ private fun Loaded(state: HistoryUiState.Ready, onStartFocusing: () -> Unit, red
             }
         }
         item(key = "lifetime") { LifetimeTotals(state, formats, itemModifier) }
+        if (state is HistoryUiState.Ready.Populated) {
+            item(key = "streaks") { Streaks(state.streaks, itemModifier) }
+        }
         item(key = "chart") { WeekChart(state.days, state.today, formats, reduceMotion, itemModifier) }
         when (state) {
             is HistoryUiState.Ready.Empty -> item(key = "empty") { Empty(onStartFocusing, itemModifier) }
             is HistoryUiState.Ready.Populated -> {
+                item(key = "share") {
+                    Box(modifier = itemModifier, contentAlignment = Alignment.CenterStart) {
+                        OutlinedButton(
+                            onClick = onShare,
+                            modifier = Modifier
+                                .heightIn(min = HistorySpacing.minTouchTarget)
+                                .testTag(HistoryTestTags.SHARE),
+                        ) { Text(stringResource(R.string.history_share)) }
+                    }
+                }
                 item(key = "sessions-heading") {
                     Text(
                         text = stringResource(R.string.history_sessions_heading),
@@ -242,6 +309,23 @@ private fun Loaded(state: HistoryUiState.Ready, onStartFocusing: () -> Unit, red
                             .semantics { heading() }
                             .testTag(HistoryTestTags.SESSIONS_HEADING),
                     )
+                }
+                item(key = "filters") { Filters(state.filter, actions, itemModifier) }
+                item(key = "filter-summary") {
+                    Text(
+                        text = stringResource(
+                            R.string.history_filter_summary,
+                            pluralStringResource(R.plurals.history_session_count, state.sessions.size, state.sessions.size),
+                            durationText(state.matchingFocusedMillis),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = itemModifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(HistoryTestTags.FILTER_SUMMARY),
+                    )
+                }
+                if (state.nothingMatches) {
+                    item(key = "no-match") { NoMatch(actions.onClearFilters, itemModifier) }
                 }
                 items(state.sessions, key = { it.sessionId }) { row ->
                     SessionRow(row, formats, itemModifier)
@@ -325,6 +409,185 @@ private fun Stat(label: String, value: String, spokenValue: String, valueTag: St
                 .semantics { contentDescription = spokenValue }
                 .testTag(valueTag),
         )
+    }
+}
+
+@Composable
+private fun Streaks(streaks: FocusStreaks, modifier: Modifier) {
+    Card(modifier = modifier.testTag(HistoryTestTags.STREAKS)) {
+        Column(
+            modifier = Modifier.padding(HistorySpacing.md),
+            verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+        ) {
+            Text(
+                text = stringResource(R.string.history_streaks_heading),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(HistorySpacing.md)) {
+                val current = pluralStringResource(R.plurals.history_streak_days, streaks.currentDays, streaks.currentDays)
+                val best = pluralStringResource(R.plurals.history_streak_days, streaks.bestDays, streaks.bestDays)
+                Stat(
+                    label = stringResource(R.string.history_streak_current_label),
+                    value = current,
+                    spokenValue = current,
+                    valueTag = HistoryTestTags.STREAK_CURRENT,
+                    modifier = Modifier.weight(1f),
+                )
+                Stat(
+                    label = stringResource(R.string.history_streak_best_label),
+                    value = best,
+                    spokenValue = best,
+                    valueTag = HistoryTestTags.STREAK_BEST,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = stringResource(
+                    when {
+                        streaks.activeToday -> R.string.history_streak_done_today
+                        streaks.currentDays > 0 -> R.string.history_streak_keep_going
+                        else -> R.string.history_streak_none
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** The date window and tag of the session list: two labelled single choice groups that wrap. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Filters(filter: HistoryFilter, actions: FilterActions, modifier: Modifier) {
+    Column(
+        modifier = modifier.testTag(HistoryTestTags.FILTERS),
+        verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+    ) {
+        val windowLabel = stringResource(R.string.history_filter_window_label)
+        Text(text = windowLabel, style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            modifier = Modifier
+                .selectableGroup()
+                .semantics { contentDescription = windowLabel },
+            horizontalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+        ) {
+            HistoryDateWindow.entries.forEach { window ->
+                FilterOption(
+                    label = stringResource(window.shortLabelRes()),
+                    spokenLabel = stringResource(window.spokenLabelRes()),
+                    selected = filter.window == window,
+                    onClick = { actions.onWindowSelected(window) },
+                    modifier = Modifier.testTag(HistoryTestTags.window(window)),
+                )
+            }
+        }
+        val tagLabel = stringResource(R.string.history_filter_tag_label)
+        Text(text = tagLabel, style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            modifier = Modifier
+                .selectableGroup()
+                .semantics { contentDescription = tagLabel },
+            horizontalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+        ) {
+            (listOf<FocusTag?>(null) + FocusTag.entries).forEach { tag ->
+                val label = stringResource(tag?.labelRes() ?: R.string.history_filter_tag_all)
+                FilterOption(
+                    label = label,
+                    spokenLabel = label,
+                    selected = filter.tag == tag,
+                    onClick = { actions.onTagFilterSelected(tag) },
+                    modifier = Modifier.testTag(HistoryTestTags.tagFilter(tag)),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * One filter choice: a radio button with a state description, at least 48dp. Selection is shown
+ * by a check mark, a filled background, a thicker border and a bold label, not by color alone.
+ */
+@Composable
+private fun FilterOption(
+    label: String,
+    spokenLabel: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = MaterialTheme.shapes.large
+    val container = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val content = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val stateText = stringResource(
+        if (selected) R.string.history_filter_selected else R.string.history_filter_not_selected,
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = HistorySpacing.minTouchTarget, minHeight = HistorySpacing.minTouchTarget)
+            .clip(shape)
+            .background(container, shape)
+            .border(
+                width = if (selected) HistorySpacing.xs / 2 else HistorySpacing.xs / 4,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                shape = shape,
+            )
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = spokenLabel
+                stateDescription = stateText
+            }
+            .padding(horizontal = HistorySpacing.md, vertical = HistorySpacing.sm),
+    ) {
+        Text(
+            text = if (selected) "\u2713 $label" else label,
+            color = content,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            // The chip's content description says the same in words, without the check mark.
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+}
+
+private fun HistoryDateWindow.shortLabelRes(): Int = when (this) {
+    HistoryDateWindow.LAST_7_DAYS -> R.string.history_filter_window_7d
+    HistoryDateWindow.LAST_30_DAYS -> R.string.history_filter_window_30d
+    HistoryDateWindow.ALL -> R.string.history_filter_window_all
+}
+
+private fun HistoryDateWindow.spokenLabelRes(): Int = when (this) {
+    HistoryDateWindow.LAST_7_DAYS -> R.string.history_filter_window_7d_spoken
+    HistoryDateWindow.LAST_30_DAYS -> R.string.history_filter_window_30d_spoken
+    HistoryDateWindow.ALL -> R.string.history_filter_window_all_spoken
+}
+
+@Composable
+private fun NoMatch(onClearFilters: () -> Unit, modifier: Modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(HistorySpacing.sm),
+        // Merged so the message is one node (read as one unit, and the text of NO_MATCH). The
+        // clear button is clickable, so it stays its own node.
+        modifier = modifier
+            .semantics(mergeDescendants = true) {}
+            .testTag(HistoryTestTags.NO_MATCH),
+    ) {
+        Text(
+            text = stringResource(R.string.history_no_match),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
+        OutlinedButton(
+            onClick = onClearFilters,
+            modifier = Modifier
+                .heightIn(min = HistorySpacing.minTouchTarget)
+                .testTag(HistoryTestTags.CLEAR_FILTERS),
+        ) { Text(stringResource(R.string.history_clear_filters)) }
     }
 }
 
@@ -511,6 +774,11 @@ private fun SessionRow(row: HistorySessionRow, formats: HistoryFormats, modifier
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { contentDescription = spokenFocus },
             )
+            Text(
+                text = stringResource(R.string.history_session_tag, stringResource(row.tag.labelRes())),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -557,15 +825,20 @@ private fun PopulatedPreview() {
                 today = today,
                 days = days,
                 sessions = listOf(
-                    HistorySessionRow(2, 25 * 60_000L, today, LocalTime.of(9, 30)),
+                    HistorySessionRow(2, 25 * 60_000L, today, LocalTime.of(9, 30), FocusTag.STUDY),
                     HistorySessionRow(1, 50 * 60_000L, null, null),
                 ),
                 lifetimeCompletedCount = 2,
                 lifetimeFocusedMillis = 75 * 60_000L,
                 unknownDateCount = 1,
+                streaks = FocusStreaks(currentDays = 1, bestDays = 4, activeToday = true),
             ),
             onStartFocusing = {},
             onRetry = {},
+            onWindowSelected = {},
+            onTagFilterSelected = {},
+            onClearFilters = {},
+            onShare = {},
             reduceMotion = true,
         )
     }
@@ -583,6 +856,10 @@ private fun EmptyPreview() {
             ),
             onStartFocusing = {},
             onRetry = {},
+            onWindowSelected = {},
+            onTagFilterSelected = {},
+            onClearFilters = {},
+            onShare = {},
             reduceMotion = true,
         )
     }

@@ -1,5 +1,6 @@
 package org.synchz.focusgarden.feature.history
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -23,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,8 +33,12 @@ import org.synchz.focusgarden.core.domain.ActiveSession
 import org.synchz.focusgarden.core.domain.CompletedSession
 import org.synchz.focusgarden.core.domain.FocusPreset
 import org.synchz.focusgarden.core.domain.FocusRepositoryState
+import org.synchz.focusgarden.core.domain.FocusTag
 import org.synchz.focusgarden.core.domain.FocusRules
 import org.synchz.focusgarden.core.domain.FocusSessionRepository
+import org.synchz.focusgarden.core.domain.FocusStreaks
+import org.synchz.focusgarden.core.domain.HistoryDateWindow
+import org.synchz.focusgarden.core.domain.HistoryFilter
 import org.synchz.focusgarden.core.domain.HistoryRules
 import org.synchz.focusgarden.core.domain.InterruptedSession
 import org.synchz.focusgarden.core.domain.RepositoryError
@@ -100,7 +106,7 @@ class HistoryViewModelTest {
             error("History is read only")
         }
 
-        override suspend fun startSession(preset: FocusPreset): RepositoryResult<ActiveSession> =
+        override suspend fun startSession(preset: FocusPreset, tag: FocusTag): RepositoryResult<ActiveSession> =
             readOnlyViolation()
 
         override suspend fun pauseSession(expectedSessionId: Long): RepositoryResult<SessionMutationResult> =
@@ -153,18 +159,20 @@ class HistoryViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun newViewModel(): HistoryViewModel {
+    private fun newViewModel(handle: SavedStateHandle = SavedStateHandle()): HistoryViewModel {
         val store = ViewModelStore().also { stores += it }
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                HistoryViewModel(repository, wallClock, zones) as T
+                HistoryViewModel(repository, wallClock, zones, handle) as T
         }
         return ViewModelProvider(store, factory).get(HistoryViewModel::class.java)
     }
 
     /** Creates the ViewModel and keeps its WhileSubscribed state collected for the whole test. */
-    private fun TestScope.createViewModel(): HistoryViewModel = newViewModel().also { viewModel ->
+    private fun TestScope.createViewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+    ): HistoryViewModel = newViewModel(handle).also { viewModel ->
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
     }
 
@@ -175,6 +183,7 @@ class HistoryViewModelTest {
         focusedMillis: Long = preset.duration.inWholeMilliseconds,
         recordedAt: Long? = date?.let { millis(it, 9, 0) + id * minute },
         zone: String? = date?.let { "UTC" },
+        tag: FocusTag = FocusTag.GENERAL,
     ) = CompletedSession(
         id = id,
         preset = preset,
@@ -182,6 +191,7 @@ class HistoryViewModelTest {
         recordedAtEpochMillis = recordedAt,
         recordedLocalDate = date,
         recordedZoneId = zone,
+        tag = tag,
     )
 
     private fun ready(vararg sessions: CompletedSession, unreadable: Int = 0) {
@@ -598,6 +608,10 @@ class HistoryViewModelTest {
         viewModel.onCalendarMayHaveChanged()
         viewModel.onForegrounded()
         viewModel.retry()
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_7_DAYS)
+        viewModel.onTagFilterSelected(FocusTag.STUDY)
+        viewModel.summary()
+        viewModel.onFiltersCleared()
 
         assertEquals(0, repository.writeCalls)
         assertEquals(1, viewModel.populated().sessions.size)
@@ -631,5 +645,184 @@ class HistoryViewModelTest {
     fun barFractionsAreRelativeToTheTallestDayAndZeroForAnEmptyWeek() {
         assertEquals(List(7) { 0f }, HistoryDurations.barFractions(List(7) { 0L }))
         assertEquals(listOf(0f, 0.5f, 1f), HistoryDurations.barFractions(listOf(0L, 25L, 50L)))
+    }
+
+    // FG-09: streaks, filters and the share summary.
+
+    private fun tagged() = arrayOf(
+        completed(1, today, tag = FocusTag.STUDY),
+        completed(2, today.minusDays(1), tag = FocusTag.READING),
+        completed(3, today.minusDays(10), tag = FocusTag.STUDY),
+        completed(4, today.minusDays(40), tag = FocusTag.CREATIVE),
+        completed(5, null),
+    )
+
+    private fun HistoryViewModel.rowIds() = populated().sessions.map { it.sessionId }
+
+    @Test
+    fun theDefaultFilterShowsEverySessionWithItsTag() = runTest {
+        ready(*tagged())
+        val viewModel = createViewModel()
+        val state = viewModel.populated()
+        assertEquals(HistoryFilter(), state.filter)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), viewModel.rowIds())
+        assertEquals(
+            listOf(FocusTag.STUDY, FocusTag.READING, FocusTag.STUDY, FocusTag.CREATIVE, FocusTag.GENERAL),
+            state.sessions.map { it.tag },
+        )
+        assertEquals(125 * minute, state.matchingFocusedMillis)
+    }
+
+    @Test
+    fun aDateWindowLimitsTheListButNotTheTotalsOrTheChart() = runTest {
+        ready(*tagged())
+        val viewModel = createViewModel()
+        val before = viewModel.populated()
+
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_7_DAYS)
+        assertEquals(listOf(1L, 2L), viewModel.rowIds())
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_30_DAYS)
+        assertEquals(listOf(1L, 2L, 3L), viewModel.rowIds())
+
+        val after = viewModel.populated()
+        assertEquals(before.lifetimeCompletedCount, after.lifetimeCompletedCount)
+        assertEquals(before.lifetimeFocusedMillis, after.lifetimeFocusedMillis)
+        assertEquals(before.days, after.days)
+        assertEquals(before.streaks, after.streaks)
+        assertEquals(75 * minute, after.matchingFocusedMillis)
+    }
+
+    @Test
+    fun aTagFilterAndAWindowCombineAndClearing() = runTest {
+        ready(*tagged())
+        val viewModel = createViewModel()
+
+        viewModel.onTagFilterSelected(FocusTag.STUDY)
+        assertEquals(listOf(1L, 3L), viewModel.rowIds())
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_7_DAYS)
+        assertEquals(listOf(1L), viewModel.rowIds())
+        viewModel.onTagFilterSelected(null)
+        assertEquals(listOf(1L, 2L), viewModel.rowIds())
+        viewModel.onTagFilterSelected(FocusTag.GENERAL)
+        assertEquals(emptyList<Long>(), viewModel.rowIds())
+        viewModel.onFiltersCleared()
+        assertEquals(HistoryFilter(), viewModel.populated().filter)
+        assertEquals(5, viewModel.rowIds().size)
+    }
+
+    @Test
+    fun aFilterWithoutMatchesIsNotAnEmptyHistory() = runTest {
+        ready(*tagged())
+        val viewModel = createViewModel()
+        viewModel.onTagFilterSelected(FocusTag.DEEP_WORK)
+        val state = viewModel.populated()
+        assertTrue(state.nothingMatches)
+        assertEquals(0L, state.matchingFocusedMillis)
+        assertEquals(5, state.lifetimeCompletedCount)
+    }
+
+    @Test
+    fun theFilterIsKeptInTheSavedStateAndRestored() = runTest {
+        ready(*tagged())
+        val handle = SavedStateHandle()
+        val first = createViewModel(handle)
+        first.onWindowSelected(HistoryDateWindow.LAST_30_DAYS)
+        first.onTagFilterSelected(FocusTag.STUDY)
+        assertEquals("LAST_30_DAYS", handle[HistoryViewModel.KEY_WINDOW])
+        assertEquals("STUDY", handle[HistoryViewModel.KEY_TAG])
+
+        // A new ViewModel on the same saved state, as after process death.
+        val restored = createViewModel(SavedStateHandle(mapOf(
+            HistoryViewModel.KEY_WINDOW to "LAST_30_DAYS",
+            HistoryViewModel.KEY_TAG to "STUDY",
+        )))
+        assertEquals(HistoryFilter(HistoryDateWindow.LAST_30_DAYS, FocusTag.STUDY), restored.populated().filter)
+        assertEquals(listOf(1L, 3L), restored.rowIds())
+    }
+
+    @Test
+    fun unknownSavedFilterNamesFallBackToTheDefault() {
+        assertEquals(HistoryFilter(), HistoryViewModel.filterOf("LAST_YEAR", "SLEEP"))
+        assertEquals(HistoryFilter(), HistoryViewModel.filterOf(null, null))
+        assertEquals(
+            HistoryFilter(HistoryDateWindow.LAST_7_DAYS, FocusTag.CREATIVE),
+            HistoryViewModel.filterOf("LAST_7_DAYS", "CREATIVE"),
+        )
+    }
+
+    @Test
+    fun theStateCarriesTheStreaks() = runTest {
+        ready(completed(1, today), completed(2, today.minusDays(1)), completed(3, today.minusDays(5)))
+        val viewModel = createViewModel()
+        assertEquals(FocusStreaks(currentDays = 2, bestDays = 2, activeToday = true), viewModel.populated().streaks)
+        viewModel.onTagFilterSelected(FocusTag.CREATIVE)
+        // Streaks ignore the filter.
+        assertEquals(2, viewModel.populated().streaks.currentDays)
+    }
+
+    @Test
+    fun anEmptyHistoryHasNoStreak() = runTest {
+        ready()
+        val viewModel = createViewModel()
+        assertEquals(FocusStreaks.NONE, viewModel.ready().streaks)
+    }
+
+    @Test
+    fun theWindowAndTheStreakMoveAtLocalMidnight() = runTest {
+        ready(completed(1, today.minusDays(6)), completed(2, today))
+        wallClock.now = millis(today, 23, 59, second = 50)
+        val viewModel = createViewModel()
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_7_DAYS)
+        assertEquals(listOf(2L, 1L), viewModel.rowIds())
+        assertTrue(viewModel.populated().streaks.activeToday)
+
+        wallClock.now = millis(today.plusDays(1), 0, 0, second = 1)
+        advanceTimeBy(HistoryViewModel.MAX_CHECK_INTERVAL_MILLIS + 1)
+
+        assertEquals(listOf(2L), viewModel.rowIds())
+        val streaks = viewModel.populated().streaks
+        assertFalse(streaks.activeToday)
+        assertEquals(1, streaks.currentDays)
+    }
+
+    @Test
+    fun aNewCompletionAppearsUnderTheActiveFilter() = runTest {
+        ready(completed(1, today, tag = FocusTag.STUDY))
+        val viewModel = createViewModel()
+        viewModel.onTagFilterSelected(FocusTag.STUDY)
+        repository.snapshot.update {
+            it.copy(completedSessions = it.completedSessions + completed(2, today, tag = FocusTag.STUDY) +
+                completed(3, today, tag = FocusTag.READING))
+        }
+        assertEquals(listOf(2L, 1L), viewModel.rowIds())
+    }
+
+    @Test
+    fun theSummaryFollowsTheFilterAndIsNullUntilLoaded() = runTest {
+        val viewModel = createViewModel()
+        assertNull(viewModel.summary())
+        repository.snapshot.value = FocusRepositoryState(status = RepositoryStatus.Failed(RepositoryError("disk")))
+        assertNull(viewModel.summary())
+
+        ready(*tagged())
+        viewModel.onWindowSelected(HistoryDateWindow.LAST_30_DAYS)
+        viewModel.onTagFilterSelected(FocusTag.STUDY)
+        val summary = viewModel.summary()!!
+        assertEquals(today, summary.today)
+        assertEquals(HistoryFilter(HistoryDateWindow.LAST_30_DAYS, FocusTag.STUDY), summary.filter)
+        assertEquals(listOf(1L, 3L), summary.sessions.map { it.sessionId })
+        assertEquals(5, summary.lifetimeCompletedCount)
+        val text = summary.toPlainText()
+        assertTrue(text, text.contains("Sessions (last 30 days, Study): 2 sessions, 50 min of focus"))
+    }
+
+    @Test
+    fun theSummaryReadsTodayFromTheInjectedClockAndZone() = runTest {
+        ready(completed(1, today))
+        val viewModel = createViewModel()
+        // 23:30 UTC on the 21st is already the 22nd in Tokyo.
+        wallClock.now = millis(today, 23, 30)
+        zones.zone = ZoneId.of("Asia/Tokyo")
+        assertEquals(today.plusDays(1), viewModel.summary()!!.today)
     }
 }

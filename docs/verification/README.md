@@ -58,6 +58,7 @@ The project has six modules (`:app`, `:feature:focus`, `:feature:garden`, `:feat
 - [FG-06: History screen, three tab navigation and API 34 emulator gate](FG-06-history-and-navigation.md)
 - [FG-07: Release build with R8 and security hardening](FG-07-release-r8-security.md)
 - [FG-08: Garden plant detail, milestones and accessibility polish](FG-08-garden-polish-a11y.md)
+- [FG-09: Session tags, streaks, History filters, share summary and Room v3](FG-09-history-tags-streaks-room-v3.md)
 - [FG-10: Adaptive navigation (bar or rail) and edge-to-edge insets](FG-10-adaptive-navigation.md)
 - [FG-11: Completion feedback preferences and local completion notification](FG-11-notifications-preferences.md)
 - [FG-12: Accessibility, localization and Compose drawing hardening](FG-12-a11y-l10n-perf-hardening.md)
