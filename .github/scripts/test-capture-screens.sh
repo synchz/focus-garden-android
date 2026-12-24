@@ -13,7 +13,13 @@
 # cannot be read after the timed out start (dumpsys window fails, hangs past its retry, or prints no
 # mCurrentFocus line) is an infrastructure verification failure: FAILED with no recovery force-stop
 # and no second start, diagnostics kept (B03); a dumpsys that hangs once and succeeds on its read-only
-# retry still lets the recovery run. It also checks that only read-only calls (the adb_read_only allowlist) are
+# retry still lets the recovery run, and a read that prints "mCurrentFocus=null" (no window has focus)
+# is an answer: the recovery runs and the run is ok (N07). The same fail closed rule holds for the
+# focus reads of recover_foreground: a read that fails, hangs past its retry or prints no mCurrentFocus
+# line makes every configuration FAILED and every recording a WARNING with the reason, with no BACK and
+# no activity start after the unreadable read, while "mCurrentFocus=null" there still gets BACK and a
+# restart. A dumpsys window that ignores SIGTERM after the timed out start (exit 137) counts as
+# unavailable too. It also checks that only read-only calls (the adb_read_only allowlist) are
 # retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
 # which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
@@ -70,7 +76,15 @@ cat >> "$WORK/bin/adb" <<'EOF'
 # am-start-hang-dumpsys-fail, am-start-hang-dumpsys-hang and am-start-hang-dumpsys-empty (every
 # am start -W hangs, and dumpsys window then exits 1, hangs on every attempt, or exits 0 with no
 # mCurrentFocus line, until the app is force-stopped), am-start-hang-once-dumpsys-hang-once (the first
-# am start -W hangs and the next dumpsys window hangs once, so its read-only retry succeeds). A mode ending
+# am start -W hangs and the next dumpsys window hangs once, so its read-only retry succeeds),
+# am-start-hang-once-focus-null (the first am start -W hangs and the next dumpsys window prints
+# "mCurrentFocus=null"). Modes for the reads of recover_foreground: recover-dumpsys-fail,
+# recover-dumpsys-hang and recover-dumpsys-empty (every dumpsys window exits 1, hangs on every attempt, or
+# exits 0 with no mCurrentFocus line), recover-dumpsys-hang-once (the first dumpsys window of the run
+# hangs once, so its retry succeeds), recover-launcher-1-dumpsys-fail and recover-launcher-3-dumpsys-fail
+# (the first 1 or 3 dumpsys window calls show the launcher in focus, every later one exits 1, so the read
+# fails in round 2 or after the last round), recover-focus-null-once (the first dumpsys window of the run
+# prints "mCurrentFocus=null"). A mode ending
 # in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
 # SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
 # $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
@@ -115,6 +129,31 @@ case "$1 ${2:-}" in
     exit 0 ;;
   "wm size") echo "Physical size: 1080x1920"; exit 0 ;;
   "dumpsys window")
+    case "$FAKE_MODE" in
+      recover-dumpsys-fail) echo "Error: dumpsys window failed" >&2; exit 1 ;;
+      recover-dumpsys-hang) hang ;;
+      recover-dumpsys-empty) echo "  mFocusedApp=null"; exit 0 ;;
+      recover-dumpsys-hang-once)
+        if [ ! -e "$st/recover-hung" ]; then touch "$st/recover-hung"; hang; fi ;;
+      recover-launcher-1-dumpsys-fail | recover-launcher-3-dumpsys-fail)
+        n="${FAKE_MODE#recover-launcher-}"
+        n="${n%-dumpsys-fail}"
+        c=$(( $(cat "$st/dumpsys-count" 2>/dev/null || echo 0) + 1 ))
+        echo "$c" > "$st/dumpsys-count"
+        if [ "$c" -le "$n" ]; then
+          echo "  mCurrentFocus=Window{5 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}"
+          exit 0
+        fi
+        echo "Error: dumpsys window failed" >&2; exit 1 ;;
+      recover-focus-null-once)
+        if [ ! -e "$st/null-shown" ]; then touch "$st/null-shown"; echo "  mCurrentFocus=null"; echo "  mFocusedApp=null"; exit 0; fi ;;
+    esac
+    if [ -e "$st/focus-null-once" ]; then
+      rm -f "$st/focus-null-once"
+      echo "  mCurrentFocus=null"
+      echo "  mFocusedApp=null"
+      exit 0
+    fi
     if [ -e "$st/dumpsys-broken" ]; then
       case "$FAKE_MODE" in
         am-start-hang-dumpsys-fail) echo "Error: dumpsys window failed" >&2; exit 1 ;;
@@ -154,6 +193,9 @@ case "$1 ${2:-}" in
       case "$FAKE_MODE" in am-start-hang-dumpsys-*) touch "$st/dumpsys-broken"; hang ;; esac
       if [ "$FAKE_MODE" = am-start-hang-once-dumpsys-hang-once ] && [ ! -e "$st/am-start-hung" ]; then
         touch "$st/am-start-hung" "$st/dumpsys-hang-once"; hang
+      fi
+      if [ "$FAKE_MODE" = am-start-hang-once-focus-null ] && [ ! -e "$st/am-start-hung" ]; then
+        touch "$st/am-start-hung" "$st/focus-null-once"; hang
       fi
       if [ "$FAKE_MODE" = am-start-hang-once-sysui-anr ] && [ ! -e "$st/am-start-hung" ]; then
         touch "$st/am-start-hung" "$st/anr-sysui"; hang
@@ -449,6 +491,107 @@ elif ! grep -qF "NOTE: am start -W timed out (exit 124); force-stopping the app 
   fail am-start-hang-once-dumpsys-hang-once "the recovery did not run after the retried read"
 else
   echo "ok: am-start-hang-once-dumpsys-hang-once: the retried focus read succeeded and the recovery ran"
+fi
+
+# N07: the first am start -W times out and dumpsys window then succeeds with "mCurrentFocus=null". That
+# is an answer (no window has focus, so no app dialog is visible), not an unreadable read: the recovery
+# force-stop and the one more start run, and the run is ok.
+check_ok am-start-hang-once-focus-null
+if [ "$(grep -c '^shell am start -W' "$WORK/calls")" -ne "$(grep -c '^shell pm clear' "$WORK/calls")" ]; then
+  fail am-start-hang-once-focus-null "expected exactly one extra am start -W"
+elif ! grep -qF "NOTE: no focused window after the timed out am start -W (mCurrentFocus=null); no app dialog visible" "$LOGFILE"; then
+  fail am-start-hang-once-focus-null "no NOTE for mCurrentFocus=null"
+elif ! grep -qF "NOTE: am start -W timed out (exit 124); force-stopping the app and starting it once more" "$LOGFILE"; then
+  fail am-start-hang-once-focus-null "the recovery did not run"
+elif grep -qF "focused window unreadable" "$LOGFILE"; then
+  fail am-start-hang-once-focus-null "mCurrentFocus=null was treated as an unreadable focus"
+else
+  echo "ok: am-start-hang-once-focus-null: mCurrentFocus=null after a timed out start let the recovery run and the run is ok"
+fi
+
+# PR #18 review, unreadable focus after SIGTERM: after the timed out start, dumpsys window ignores SIGTERM, so only the SIGKILL of
+# "timeout -k" ends it (exit 137, reported as 124). After its read-only retry the read is unavailable:
+# FAILED with the unreadable focus reason, no recovery force-stop and no second start.
+unreadable_checks am-start-hang-dumpsys-hang-ignore-term "dumpsys window exit 124"
+if ! grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 1, exit 137\)' "$LOGFILE" \
+  || ! grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2, exit 137\)' "$LOGFILE"; then
+  fail am-start-hang-dumpsys-hang-ignore-term "no exit 137 NOTE for both attempts of dumpsys window"
+elif [ "$(grep -c '^shell am force-stop org.synchz.focusgarden' "$WORK/calls")" \
+     -ne $(( 2 * ($(grep -c '^shell pm clear' "$WORK/calls") - 1) )) ]; then
+  # Each fresh_app run force-stops the app once before pm clear, and each failed configuration or
+  # recording force-stops it once more as cleanup. A recovery force-stop would be one more.
+  fail am-start-hang-dumpsys-hang-ignore-term "an app force-stop beyond the first step and the cleanup ran (recovery force-stop)"
+else
+  echo "ok: am-start-hang-dumpsys-hang-ignore-term: dumpsys window killed with 137 on both attempts, read unavailable, no recovery"
+fi
+
+# PR #18 review, unreadable focus in recover_foreground: recover_foreground fails closed when its focus read is unavailable. Every configuration
+# FAILED and every recording a WARNING with the reason; after the unreadable read no BACK key event and no
+# activity start (am start -n from recover_foreground, am start -W from fresh_app) runs. <backs> is the
+# number of BACK presses (and am start -n calls) the launcher rounds before the unreadable read cause.
+# The diagnostics are collected once per configuration and recording, by config_failed and
+# record_completed, and name the reason.
+recover_unreadable_checks() {
+  local mode="$1" cause="$2" backs="$3" reason bad="" n f
+  reason="focused window unreadable in recover_foreground ($cause)"
+  check_fresh_fail "$mode" "$reason"
+  n="$(grep -c '^shell input keyevent KEYCODE_BACK' "$WORK/calls" || true)"
+  if [ "$n" -ne "$backs" ]; then
+    bad="$n BACK key events, expected $backs (none after the unreadable read)"
+  elif [ "$(grep -c '^shell am start -n' "$WORK/calls" || true)" -ne "$backs" ]; then
+    bad="$(grep -c '^shell am start -n' "$WORK/calls" || true) am start -n calls, expected $backs (none after the unreadable read)"
+  elif grep -q '^shell am start -W' "$WORK/calls"; then
+    bad="fresh_app started the activity after recover_foreground failed"
+  elif ! grep -qF "ERROR: $reason; not pressing BACK and not starting the activity" "$LOGFILE"; then
+    bad="no ERROR naming the unreadable focus"
+  elif grep -qF "app still not focused after recovery" "$LOGFILE"; then
+    bad="the unreadable read was reported as an app that is not focused"
+  elif ls "$OUTDIR"/fake-diag-*-fresh.txt "$OUTDIR"/fake-diag-*-focus-unreadable.txt >/dev/null 2>&1; then
+    bad="diagnostics were collected twice or under a fresh_app name"
+  fi
+  for f in light-focus dark-focus font2-focus font2-landscape-focus record-animated record-reduced-motion; do
+    [ -n "$bad" ] && break
+    if [ ! -f "$OUTDIR/fake-diag-$f.txt" ] || ! grep -qF "== failure reason: $reason" "$OUTDIR/fake-diag-$f.txt"; then
+      bad="diagnostics fake-diag-$f.txt missing or not naming the reason"
+    elif ! grep -qF "diag: fake-diag-$f.txt" "$MANIFEST"; then
+      bad="the manifest does not name fake-diag-$f.txt"
+    elif [ "$(grep -c "diagnostics written: fake-diag-$f.txt" "$LOGFILE")" -ne 1 ]; then
+      bad="fake-diag-$f.txt was collected more than once"
+    fi
+  done
+  if [ -n "$bad" ]; then
+    fail "$mode" "$bad"
+  else
+    echo "ok: $mode: unreadable focus in recover_foreground failed closed after $backs BACK and restart rounds, with no BACK or start after it, diagnostics once each"
+  fi
+}
+recover_unreadable_checks recover-dumpsys-fail "dumpsys window exit 1" 0
+recover_unreadable_checks recover-dumpsys-hang "dumpsys window exit 124" 0
+if ! grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2, exit 124\)' "$LOGFILE"; then
+  fail recover-dumpsys-hang "dumpsys window was not retried once before the read counted as unavailable"
+else
+  echo "ok: recover-dumpsys-hang: dumpsys window was retried once before the read counted as unavailable"
+fi
+recover_unreadable_checks recover-dumpsys-empty "dumpsys window exit 0 with no mCurrentFocus line" 0
+# The read fails in round 2 (after one launcher round) and after the last round (after three).
+recover_unreadable_checks recover-launcher-1-dumpsys-fail "dumpsys window exit 1" 1
+recover_unreadable_checks recover-launcher-3-dumpsys-fail "dumpsys window exit 1" 3
+
+# The other side: the first focus read of the run hangs once and its read-only retry succeeds, so the
+# run is ok; and "mCurrentFocus=null" in recover_foreground is an answer that gets BACK and a restart.
+check_ok recover-dumpsys-hang-once
+if ! grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 1, exit 124\)' "$LOGFILE" \
+  || grep -qE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2' "$LOGFILE"; then
+  fail recover-dumpsys-hang-once "expected one dumpsys window timeout and a successful retry"
+else
+  echo "ok: recover-dumpsys-hang-once: the retried focus read in recover_foreground succeeded and the run is ok"
+fi
+check_ok recover-focus-null-once
+if [ "$(grep -c '^shell input keyevent KEYCODE_BACK' "$WORK/calls" || true)" -ne 1 ] \
+  || ! grep -qF "NOTE: app is not the focused window (  mCurrentFocus=null); BACK and restart, round 1 of 3" "$LOGFILE"; then
+  fail recover-focus-null-once "mCurrentFocus=null in recover_foreground did not get one BACK and restart"
+else
+  echo "ok: recover-focus-null-once: mCurrentFocus=null in recover_foreground got BACK and a restart, and the run is ok"
 fi
 
 # Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts
