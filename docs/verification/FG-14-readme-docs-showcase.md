@@ -1,7 +1,7 @@
 # FG-14: README, documentation and CI screenshot showcase
 
 Date: 2026-12-24
-App commit: branch `feat/fg-14-readme-docs-showcase`, originally based on `beta` at 547ec88, later merged with `beta` up to 406fa62 (FG-13, FG-10 and FG-11). The results below are for the tree committed in this PR.
+App commit: branch `feat/fg-14-readme-docs-showcase`, originally based on `beta` at 547ec88, later merged with `beta` up to 406fa62 (FG-13, FG-10 and FG-11) and then up to 8d969f8 (FG-12, #20), the current `beta` head. The results below are for the tree committed in this PR.
 Toolkit commit: clone at 6126e977a1af71caa24653e8ae47a6ba87b6224d (plugin `agent-toolkit-for-android`, version 0.2.0-rc.1). `android-agent-toolkit:android-select-architecture` loaded from a second clone, the 527d975 pin (see Known limitations).
 Claude Code version: not recorded (the `claude` CLI was not on PATH in the session).
 Claude model: claude-opus-5-5
@@ -63,6 +63,9 @@ These come from GitHub Actions and were read with `gh run view`. They were not r
   - `build`: `Architecture check passed.`, `check-release-apk: all checks passed`.
   - `emulator-launch` (API 34): JUnit XML of the `focus-garden-emulator-launch` artifact: `:app` tests="111" failures="0" errors="0" skipped="2" (the two `DemoScreenshotTest` cases, skipped without `fgScreenshots=true`; the Gradle log line reads `Finished 113 tests`), `:core:data` tests="85" failures="0" errors="0" skipped="0". `OK: release launch smoke passed`.
   - `visual-evidence`: skipped (pull requests only).
+  - FG-11 tests in the same JUnit XML: `FocusPreferencesTest` 12 tests (`:app`) and `FocusPreferencesStorageTest` 2 tests (`:core:data`), 0 failures, 0 errors, 0 skipped. Cited by CLAUDE.md for the FG-11 instrumented tests.
+- Run 51508968095 (Android CI, push to `beta`, 1b5d147, after FG-10 merged), success: `build` and `emulator-launch` success. JUnit XML of the `focus-garden-emulator-launch` artifact: `:app` tests="99" failures="0" errors="0" skipped="2", of which `AdaptiveNavigationTest` 11 tests, 0 failures, 0 skipped; `:core:data` tests="83" failures="0" errors="0". Cited by CLAUDE.md for the FG-10 Compose tests.
+- Run 51531779302 (Android CI, push to `beta`, 8d969f8, after FG-12 merged): `build` success, `emulator-launch` still in progress when this record was updated. Not cited as a result.
 - Run 51468298309 (push to `beta`, 547ec88), success. Cited by the docs before the `beta` merges; kept as history:
   - `build`, including `check-release-apk: all checks passed`.
   - `emulator-launch` (API 34): `Finished 86 tests` (`:app`), `Finished 83 tests` (`:core:data`), `BUILD SUCCESSFUL`.
@@ -127,6 +130,8 @@ Not run:
 
 - B02 (re-review of 79a50eb): README, CLAUDE.md and this record still called PR #21 open, named 547ec88 as the current `beta` head and described the navigation as a bar only. Fixed after checking `git log origin/beta` and `gh pr list`: FG-13 (#21), FG-10 (#17) and FG-11 (#19) are merged, and FG-09 (#18) and FG-12 (#20) are open. README now describes the bar below 600 dp and the rail from 600 dp, and cites the `beta` push run 51523463413 for 406fa62 (see CI evidence). Screenshot evidence is tied to its revision (`beta` at a54c140 plus PR #21). Local checks after this change: `check-architecture.sh` exit 0 (`Architecture check passed.`), `./gradlew --no-daemon testDebugUnitTest lintDebug` exit 0 (`BUILD SUCCESSFUL in 13s`, 244 actionable tasks, 5 executed and 239 up to date, as no code changed; the debug unit test results for the current inputs: 306 tests, 0 failures, 0 errors, 0 skipped), `bash -n .github/scripts/*.sh` exit 0. Documentation only.
 
+- B03 (review of 536b839): README said the app's own manifest requests no permission, but FG-11 added `android.permission.POST_NOTIFICATIONS` (`app/src/main/AndroidManifest.xml`). Fixed: README now names both permissions in the allowlist of `check-release-apk.sh` (`POST_NOTIFICATIONS` from the app's manifest, a runtime permission on Android 13 and later asked for only when the user turns the completion notification on, with in-app feedback if not granted; and the androidx.core `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`), and still says the check fails on any other permission. Checked against `NotificationOptIn.actionFor` (asks only when enabling, on API 33 and later, without the grant) and the permission result handler in `FocusRoute`. The Focus section now describes the FG-11 completion feedback preferences and the inexact deadline alarm, checked against `FocusPreferences`, `FocusScreen` (top bar button), `CompletionAlarmPlanner`, `CompletionAlarmCoordinator`, `CompletionAlarmHandler`, `CompletionNotifier` and `AndroidNotifications.kt`. CLAUDE.md now says the FG-10 and FG-11 instrumented tests ran in CI (runs 51508968095 and 51523463413, see CI evidence), and README, CLAUDE.md and this record no longer call FG-12 open or 406fa62 the current `beta` head. Local checks after this change: `check-architecture.sh` exit 0 (`Architecture check passed.`), `./gradlew --no-daemon testDebugUnitTest lintDebug` exit 0 (`BUILD SUCCESSFUL in 13s`, 244 actionable tasks, 5 executed and 239 up to date; debug unit test results for the current inputs: 320 tests, 0 failures, 0 errors, 0 skipped), `bash -n .github/scripts/*.sh` exit 0. Documentation only.
+
 Local checks for the follow-up (JDK 17.0.21):
 
 | Command | Exit | Result |
@@ -143,10 +148,10 @@ Not run locally: the instrumented tests (including the new `GardenScreenTest` as
 
 ## Known limitations
 
-- The docs describe `beta`. This record was written when the branch was based on `beta` at 547ec88, when FG-09 to FG-13 were open; this statement was updated after the `beta` merges. FG-13 (#21, 182ee65), FG-10 (#17, 1b5d147) and FG-11 (#19, 406fa62) are merged into `beta`. FG-09 (#18) and FG-12 (#20) are still open and not described.
+- The docs describe `beta`. This record was written when the branch was based on `beta` at 547ec88, when FG-09 to FG-13 were open; this statement was updated after the `beta` merges. FG-13 (#21, 182ee65), FG-10 (#17, 1b5d147) and FG-11 (#19, 406fa62) are merged into `beta`, and then FG-12 (#20, 8d969f8), the current `beta` head. FG-09 (#18) is still open and not described. The README verification summary and the CI results in CLAUDE.md are for 406fa62; no CI result for 8d969f8 is cited.
 - Two toolkit clones were loaded: 6126e97 and the 527d975 pin. CLAUDE.md names the `android-agent-toolkit:` plugin, so `android-select-architecture` ran from 527d975. The pin in CLAUDE.md was not moved.
 - The Garden screenshot shows the summary as "In view: 3 sprouts,7 saplings,5 mature trees", with no space after the commas, because aapt2 trimmed the unquoted separator. Fixed in the PR #23 follow-up (N04). PR #21 has since merged into `beta` (182ee65), but the screenshot has not been refreshed and still shows the old text until it is replaced from a CI run (N03).
-- The emulator gate has not run on API 26 and 36 since FG-06.
+- The emulator gate has not run on API 26 and 36 since FG-06. FG-07, FG-08, FG-13, FG-10, FG-11 and FG-12 did not change the gate files.
 
 ## Verdict
 
