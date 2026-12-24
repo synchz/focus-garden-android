@@ -18,8 +18,13 @@
 # focus reads of recover_foreground: a read that fails, hangs past its retry or prints no mCurrentFocus
 # line makes every configuration FAILED and every recording a WARNING with the reason, with no BACK and
 # no activity start after the unreadable read, while "mCurrentFocus=null" there still gets BACK and a
-# restart. A dumpsys window that ignores SIGTERM after the timed out start (exit 137) counts as
-# unavailable too. It also checks that only read-only calls (the adb_read_only allowlist) are
+# restart. The read after tapping "Close app" on another package's ANR dialog follows the same rule
+# (B01, PR #24 review): when it fails, hangs past its retry, prints nothing or prints no mCurrentFocus
+# line, every affected configuration is FAILED and every recording a WARNING with the reason, with no
+# activity start and no force-stop of that package after it, diagnostics once each, and no further
+# landscape attempt; a confirmed dismissal (or "mCurrentFocus=null") lets the recovery go on, and a
+# dialog confirmed still present is force-stopped as before. A dumpsys window that ignores SIGTERM after
+# the timed out start (exit 137) counts as unavailable too. It also checks that only read-only calls (the adb_read_only allowlist) are
 # retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
 # which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
@@ -56,6 +61,15 @@ cat > "$WORK/dump.xml" <<'EOF'
 </hierarchy>
 EOF
 
+# An ANR dialog of System UI with its "Close app" button (aerr_close), for the dialog-* modes.
+cat > "$WORK/dialog.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node resource-id="android:id/alertTitle" text="System UI isn't responding" bounds="[100,100][300,140]"/>
+<node resource-id="android:id/aerr_close" text="Close app" bounds="[100,200][300,260]"/>
+<node resource-id="android:id/aerr_wait" text="Wait" bounds="[100,260][300,320]"/>
+</hierarchy>
+EOF
+
 # A no-op sleep keeps the run fast; the fake adb uses the real one to hang.
 printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
 chmod +x "$WORK/bin/sleep"
@@ -84,7 +98,15 @@ cat >> "$WORK/bin/adb" <<'EOF'
 # hangs once, so its retry succeeds), recover-launcher-1-dumpsys-fail and recover-launcher-3-dumpsys-fail
 # (the first 1 or 3 dumpsys window calls show the launcher in focus, every later one exits 1, so the read
 # fails in round 2 or after the last round), recover-focus-null-once (the first dumpsys window of the run
-# prints "mCurrentFocus=null"). A mode ending
+# prints "mCurrentFocus=null"). Modes dialog-<when>-<after> (B01): a System UI ANR dialog with a
+# "Close app" button (aerr_close in the UI dump) comes into focus; <when> is config (on every font scale
+# or animation scale change, so in every configuration and recording), landscape (once, at the first
+# rotation reset of a landscape attempt, so in wait_orientation) or start (with the first am start -W,
+# which hangs). The tap on aerr_close closes the dialog, except for <after> stays, and the next dumpsys
+# window then exits 1 (dumpsys-fail), hangs on both attempts (dumpsys-hang), prints nothing
+# (dumpsys-blank), prints no mCurrentFocus line (dumpsys-empty), prints "mCurrentFocus=null"
+# (focus-null), or reads normally (dismissed, stays). A force-stop of System UI closes the dialog.
+# A mode ending
 # in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
 # SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
 # $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
@@ -94,6 +116,10 @@ mkdir -p "$st"
 echo "$*" >> "$FAKE_WORK/calls"
 IGNORE_TERM=0
 case "$FAKE_MODE" in *-ignore-term) IGNORE_TERM=1; FAKE_MODE="${FAKE_MODE%-ignore-term}" ;; esac
+DWHEN="" DAFTER=""
+case "$FAKE_MODE" in
+  dialog-*) DWHEN="${FAKE_MODE#dialog-}"; DAFTER="${DWHEN#*-}"; DWHEN="${DWHEN%%-*}" ;;
+esac
 hang() {
   if [ "$IGNORE_TERM" = 1 ]; then trap '' TERM; fi
   exec "$REAL_SLEEP" 30
@@ -105,7 +131,8 @@ case "$1" in
     exit 0 ;;
   pull)
     case "$2" in
-      */window_dump.xml) cp "$FAKE_WORK/dump.xml" "$3" ;;
+      */window_dump.xml)
+        if [ -e "$st/dialog" ]; then cp "$FAKE_WORK/dialog.xml" "$3"; else cp "$FAKE_WORK/dump.xml" "$3"; fi ;;
       *.mp4) printf 'fake video' > "$3" ;;
       *) exit 1 ;;
     esac
@@ -116,6 +143,9 @@ esac
 case "$1 ${2:-}" in
   "settings put")
     [ "$3 $4" = "system font_scale" ] && echo "$5" > "$st/font"
+    if [ "$DWHEN" = config ]; then
+      case "$3 $4" in "system font_scale" | "global animator_duration_scale") touch "$st/dialog" ;; esac
+    fi
     exit 0 ;;
   "settings get")
     [ "$3 $4" = "system font_scale" ] && cat "$st/font" 2>/dev/null
@@ -125,10 +155,33 @@ case "$1 ${2:-}" in
     exit 0 ;;
   "cmd window" | "wm user-rotation")
     [ "$1" = cmd ] && shift
+    if [ "$DWHEN" = landscape ] && [ "$3" = free ] && [ "$(cat "$st/rotation" 2>/dev/null || echo 0)" = 1 ] \
+      && [ ! -e "$st/landscape-armed" ]; then
+      touch "$st/landscape-armed" "$st/dialog"
+    fi
     case "$3" in lock) echo "$4" > "$st/rotation" ;; free) echo 0 > "$st/rotation" ;; esac
     exit 0 ;;
   "wm size") echo "Physical size: 1080x1920"; exit 0 ;;
   "dumpsys window")
+    if [ -e "$st/after-tap" ]; then
+      case "$DAFTER" in
+        dumpsys-fail) rm -f "$st/after-tap"; echo "Error: dumpsys window failed" >&2; exit 1 ;;
+        dumpsys-hang)
+          h=$(( $(cat "$st/after-tap-hangs" 2>/dev/null || echo 0) + 1 ))
+          echo "$h" > "$st/after-tap-hangs"
+          [ "$h" -ge 2 ] && rm -f "$st/after-tap" "$st/after-tap-hangs"
+          hang ;;
+        dumpsys-blank) rm -f "$st/after-tap"; exit 0 ;;
+        dumpsys-empty) rm -f "$st/after-tap"; echo "  mFocusedApp=null"; exit 0 ;;
+        focus-null) rm -f "$st/after-tap"; echo "  mCurrentFocus=null"; echo "  mFocusedApp=null"; exit 0 ;;
+        *) rm -f "$st/after-tap" ;;
+      esac
+    fi
+    if [ -e "$st/dialog" ]; then
+      echo "  mCurrentFocus=Window{9 u0 Application Not Responding: com.android.systemui}"
+      echo "  mFocusedApp=ActivityRecord{2 u0 org.synchz.focusgarden/.MainActivity t3}"
+      exit 0
+    fi
     case "$FAKE_MODE" in
       recover-dumpsys-fail) echo "Error: dumpsys window failed" >&2; exit 1 ;;
       recover-dumpsys-hang) hang ;;
@@ -180,13 +233,14 @@ case "$1 ${2:-}" in
     fi
     # Force-stopping a package removes its ANR dialog.
     [ "$3" = org.synchz.focusgarden ] && rm -f "$st/anr-app" "$st/dumpsys-broken"
-    [ "$3" = com.android.systemui ] && rm -f "$st/anr-sysui"
+    [ "$3" = com.android.systemui ] && rm -f "$st/anr-sysui" "$st/dialog"
     exit 0 ;;
   "pm clear")
     [ "$FAKE_MODE" = pm-clear-hang ] && hang
     echo Success; exit 0 ;;
   "am start")
     if [ "$3" = -W ]; then
+      if [ "$DWHEN" = start ] && [ ! -e "$st/am-start-hung" ]; then touch "$st/am-start-hung" "$st/dialog"; hang; fi
       [ "$FAKE_MODE" = am-start-hang ] && hang
       [ "$FAKE_MODE" = am-start-hang-app-anr ] && { touch "$st/anr-app"; hang; }
       [ "$FAKE_MODE" = recovery-force-stop-fail ] && { touch "$st/start-timed-out"; hang; }
@@ -218,7 +272,13 @@ case "$1 ${2:-}" in
       echo "Status: ok"
     fi
     exit 0 ;;
-  "input tap" | "input swipe" | "input keyevent") exit 0 ;;
+  "input tap")
+    if [ -e "$st/dialog" ]; then
+      touch "$st/after-tap"
+      [ "$DAFTER" = stays ] || rm -f "$st/dialog"
+    fi
+    exit 0 ;;
+  "input swipe" | "input keyevent") exit 0 ;;
   "uiautomator dump") echo "UI hierchary dumped to: /sdcard/window_dump.xml"; exit 0 ;;
   "rm -f" | "pkill -2" | "screenrecord --time-limit") exit 0 ;;
   "getprop ro.build.version.sdk")
@@ -592,6 +652,188 @@ if [ "$(grep -c '^shell input keyevent KEYCODE_BACK' "$WORK/calls" || true)" -ne
   fail recover-focus-null-once "mCurrentFocus=null in recover_foreground did not get one BACK and restart"
 else
   echo "ok: recover-focus-null-once: mCurrentFocus=null in recover_foreground got BACK and a restart, and the run is ok"
+fi
+
+# B01 (PR #24 review): recover_foreground meets a System UI ANR dialog and dismiss_system_dialog taps
+# "Close app" (aerr_close, centre 200 230 in the fake dialog dump). The focus read after the tap is
+# read_focus. When it is unavailable the state is unknown: FAILED (WARNING for a recording) with the
+# reason, no activity start, BACK or force-stop of System UI after it, diagnostics once each.
+DIALOG_TAP="shell input tap 200 230"
+
+# dialog_config_unreadable_checks <mode> <cause>: the dialog comes up in every configuration, every
+# recording and the final portrait wait, so nothing reaches an activity start: the only am start calls
+# that could appear are the ones after an unreadable read.
+dialog_config_unreadable_checks() {
+  local mode="$1" cause="$2" reason bad="" n f
+  reason="focused window unreadable after tapping Close app on a system dialog ($cause)"
+  check_fresh_fail "$mode" "$reason"
+  n="$(grep -cxF "$DIALOG_TAP" "$WORK/calls" || true)"
+  # 4 configurations, 2 recordings and the final portrait wait each tap Close app once.
+  if [ "$n" -ne 7 ]; then
+    bad="$n taps on Close app, expected 7"
+  elif grep -q '^shell am start' "$WORK/calls"; then
+    bad="an activity start ran after the unreadable focus read"
+  elif grep -q '^shell input keyevent' "$WORK/calls"; then
+    bad="BACK was pressed after the unreadable focus read"
+  elif grep -q '^shell am force-stop com.android.systemui' "$WORK/calls"; then
+    bad="System UI was force-stopped although its dialog state was unknown"
+  elif ! grep -qF "ERROR: $reason; not force-stopping com.android.systemui and not starting the activity" "$LOGFILE"; then
+    bad="no ERROR naming the unreadable focus after the tap"
+  elif grep -qE 'app still not focused after recovery|dialog still showing|focused window unreadable in recover_foreground' "$LOGFILE"; then
+    bad="the unreadable read after the tap was reported as something else"
+  elif grep -qF "landscape attempt" "$LOGFILE"; then
+    bad="a landscape attempt ran although fresh_app failed"
+  elif ls "$OUTDIR"/fake-diag-*-fresh.txt "$OUTDIR"/fake-diag-*-focus-unreadable.txt "$OUTDIR"/fake-diag-app-fault.txt >/dev/null 2>&1; then
+    bad="diagnostics were collected under a fresh_app or app fault name"
+  fi
+  for f in light-focus dark-focus font2-focus font2-landscape-focus record-animated record-reduced-motion final-portrait; do
+    [ -n "$bad" ] && break
+    if [ ! -f "$OUTDIR/fake-diag-$f.txt" ] || ! grep -qF "== failure reason: $reason" "$OUTDIR/fake-diag-$f.txt"; then
+      bad="diagnostics fake-diag-$f.txt missing or not naming the reason"
+    elif ! grep -qF "diag: fake-diag-$f.txt" "$MANIFEST"; then
+      bad="the manifest does not name fake-diag-$f.txt"
+    elif [ "$(grep -c "diagnostics written: fake-diag-$f.txt" "$LOGFILE")" -ne 1 ]; then
+      bad="fake-diag-$f.txt was not collected exactly once"
+    fi
+  done
+  if [ -n "$bad" ]; then
+    fail "$mode" "$bad"
+  else
+    echo "ok: $mode: unreadable focus after tapping Close app failed closed, no start, BACK or System UI force-stop after it, diagnostics once each"
+  fi
+}
+dialog_config_unreadable_checks dialog-config-dumpsys-fail "dumpsys window exit 1"
+dialog_config_unreadable_checks dialog-config-dumpsys-hang "dumpsys window exit 124"
+if [ "$(grep -cE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2, exit 124\)' "$LOGFILE")" -ne 7 ]; then
+  fail dialog-config-dumpsys-hang "the read after each tap was not retried once before it counted as unavailable"
+else
+  echo "ok: dialog-config-dumpsys-hang: the read after each tap was retried once before it counted as unavailable"
+fi
+dialog_config_unreadable_checks dialog-config-dumpsys-hang-ignore-term "dumpsys window exit 124"
+if [ "$(grep -cE 'NOTE: adb shell dumpsys window timed out .* \(attempt 2, exit 137\)' "$LOGFILE")" -ne 7 ]; then
+  fail dialog-config-dumpsys-hang-ignore-term "no exit 137 NOTE for the retried read after each tap"
+else
+  echo "ok: dialog-config-dumpsys-hang-ignore-term: the read after each tap was killed with 137 on both attempts"
+fi
+dialog_config_unreadable_checks dialog-config-dumpsys-blank "dumpsys window exit 0 with no mCurrentFocus line"
+dialog_config_unreadable_checks dialog-config-dumpsys-empty "dumpsys window exit 0 with no mCurrentFocus line"
+
+# dialog_landscape_unreadable_checks <mode> <cause>: the dialog comes up once, in wait_orientation during
+# the first landscape attempt of font2-landscape. Only that configuration fails; ensure_orientation
+# stops at FOCUS_UNREADABLE (no attempt 2, no further rotation call) and nothing starts the activity or
+# force-stops System UI between the tap and the cleanup force-stop of the app in config_failed.
+dialog_landscape_unreadable_checks() {
+  local mode="$1" cause="$2" reason bad="" c
+  reason="focused window unreadable after tapping Close app on a system dialog ($cause)"
+  run_mode "$mode" || return 0
+  [ "$STATUS" -eq 0 ] || bad="exit $STATUS, expected 0 (the portrait configurations have screenshots)"
+  for c in light dark font2; do
+    [ -n "$bad" ] && break
+    grep -qE -- "^  - $c: ok \(" "$MANIFEST" || bad="$c is not ok"
+  done
+  for c in animated reduced-motion; do
+    [ -n "$bad" ] && break
+    grep -qF -- "completed recording $c: ok" "$MANIFEST" || bad="recording $c is not ok"
+  done
+  if [ -n "$bad" ]; then :
+  elif ! grep -qF -- "  - font2-landscape: FAILED ($reason; landscape expected" "$MANIFEST"; then
+    bad="font2-landscape is not FAILED with '$reason'"
+  elif grep -qE -- "^  - font2-landscape (idle|running)?:? ?ok" "$MANIFEST" || ls "$OUTDIR"/fake-font2-landscape-*.png >/dev/null 2>&1; then
+    bad="font2-landscape has an ok result or kept screenshots"
+  elif [ "$(grep -cxF "$DIALOG_TAP" "$WORK/calls" || true)" -ne 1 ]; then
+    bad="expected exactly one tap on Close app"
+  elif grep -qF "landscape attempt" "$LOGFILE"; then
+    bad="ensure_orientation logged a failed landscape attempt (it should stop at FOCUS_UNREADABLE)"
+  elif ! awk -v tap="$DIALOG_TAP" '$0 == tap { after = 1; next }
+            after && /^shell am force-stop org.synchz.focusgarden/ { after = 0; done = 1; next }
+            after && (/^shell am start/ || /^shell am force-stop com.android.systemui/ || /user-rotation/ || /^shell input keyevent/) { bad = 1 }
+            END { exit (bad || !done) }' "$WORK/calls"; then
+    bad="a start, BACK, rotation call or System UI force-stop ran between the unreadable read and the cleanup"
+  elif ! grep -qF "ERROR: $reason; not force-stopping com.android.systemui and not starting the activity" "$LOGFILE"; then
+    bad="no ERROR naming the unreadable focus after the tap"
+  elif [ ! -f "$OUTDIR/fake-diag-font2-landscape-focus.txt" ] \
+    || ! grep -qF "== failure reason: $reason" "$OUTDIR/fake-diag-font2-landscape-focus.txt"; then
+    bad="diagnostics fake-diag-font2-landscape-focus.txt missing or not naming the reason"
+  elif [ "$(grep -c 'diagnostics written: fake-diag-font2-landscape' "$LOGFILE")" -ne 1 ]; then
+    bad="font2-landscape diagnostics were not collected exactly once"
+  fi
+  if [ -n "$bad" ]; then
+    fail "$mode" "$bad"; cat "$MANIFEST"
+  else
+    echo "ok: $mode: unreadable focus after tapping Close app in wait_orientation stopped the landscape attempts, FAILED, no start or System UI force-stop, diagnostics once"
+  fi
+}
+dialog_landscape_unreadable_checks dialog-landscape-dumpsys-fail "dumpsys window exit 1"
+dialog_landscape_unreadable_checks dialog-landscape-dumpsys-hang "dumpsys window exit 124"
+dialog_landscape_unreadable_checks dialog-landscape-dumpsys-blank "dumpsys window exit 0 with no mCurrentFocus line"
+dialog_landscape_unreadable_checks dialog-landscape-dumpsys-empty "dumpsys window exit 0 with no mCurrentFocus line"
+
+# The caller in fresh_app: the first am start -W hangs with the dialog in focus, the tap is followed by
+# an unreadable read. light is FAILED with the reason, without the recovery force-stop of the app, a
+# System UI force-stop or a second am start -W; the other configurations and the recordings are ok.
+dialog_start_unreadable_checks() {
+  local mode="$1" cause="$2" reason bad="" c
+  reason="focused window unreadable after tapping Close app on a system dialog ($cause)"
+  run_mode "$mode" || return 0
+  for c in dark font2 font2-landscape; do
+    [ -n "$bad" ] && break
+    grep -qE -- "^  - $c: ok \(" "$MANIFEST" || bad="$c is not ok"
+  done
+  if [ -n "$bad" ]; then :
+  elif ! grep -qF -- "  - light: FAILED ($reason; portrait expected" "$MANIFEST"; then
+    bad="light is not FAILED with '$reason'"
+  elif [ "$(grep -c '^shell am start -W' "$WORK/calls")" -ne $(( $(grep -c '^shell pm clear' "$WORK/calls") - 1 )) ]; then
+    bad="a second am start -W ran after the unreadable read"
+  elif grep -qF "force-stopping the app and starting it once more" "$LOGFILE"; then
+    bad="fresh_app ran the recovery after the unreadable read"
+  elif grep -q '^shell am force-stop com.android.systemui' "$WORK/calls"; then
+    bad="System UI was force-stopped although its dialog state was unknown"
+  elif ! grep -qF "ERROR: $reason after the timed out am start -W; not force-stopping and not starting again" "$LOGFILE"; then
+    bad="no ERROR from fresh_app naming the unreadable focus"
+  elif grep -qF "with the app's own ANR or crash dialog in focus" "$LOGFILE"; then
+    bad="the unreadable read was reported as an app fault"
+  elif [ ! -f "$OUTDIR/fake-diag-light-focus.txt" ] || ! grep -qF "== failure reason: $reason" "$OUTDIR/fake-diag-light-focus.txt" \
+    || [ "$(grep -c 'diagnostics written: fake-diag-light' "$LOGFILE")" -ne 1 ]; then
+    bad="light diagnostics missing, not naming the reason or not collected exactly once"
+  fi
+  if [ -n "$bad" ]; then
+    fail "$mode" "$bad"; cat "$MANIFEST"
+  else
+    echo "ok: $mode: unreadable focus after tapping Close app in fresh_app failed light closed, no recovery or System UI force-stop, diagnostics once"
+  fi
+}
+dialog_start_unreadable_checks dialog-start-dumpsys-fail "dumpsys window exit 1"
+
+# The other sides: the tap closes the dialog and the read confirms it (another window in focus, or
+# "mCurrentFocus=null"), so recover_foreground starts the activity and the run is ok, without a System
+# UI force-stop; or the read confirms the dialog is still there and System UI is force-stopped as before.
+check_ok dialog-config-dismissed
+taps="$(grep -cxF "$DIALOG_TAP" "$WORK/calls" || true)"
+if [ "$taps" -lt 6 ] || ! grep -qF "NOTE: dismissing system dialog (com.android.systemui) by tapping aerr_close" "$LOGFILE"; then
+  fail dialog-config-dismissed "the dialog was not tapped in every configuration and recording"
+elif grep -q '^shell am force-stop com.android.systemui' "$WORK/calls" || grep -qF "dialog still showing" "$LOGFILE"; then
+  fail dialog-config-dismissed "System UI was force-stopped after a confirmed dismissal"
+elif ! awk -v tap="$DIALOG_TAP" '$0 == tap { if (pending) bad = 1; pending = 1; next }
+            pending && /^shell am start -n/ { pending = 0 } END { exit (bad || pending) }' "$WORK/calls"; then
+  fail dialog-config-dismissed "recover_foreground did not start the activity after each confirmed dismissal"
+else
+  echo "ok: dialog-config-dismissed: a confirmed dismissal let recover_foreground start the activity, no System UI force-stop, run ok"
+fi
+check_ok dialog-config-focus-null
+if grep -q '^shell am force-stop com.android.systemui' "$WORK/calls" || grep -qF "focused window unreadable" "$LOGFILE"; then
+  fail dialog-config-focus-null "mCurrentFocus=null after the tap was not treated as a dismissal"
+else
+  echo "ok: dialog-config-focus-null: mCurrentFocus=null after the tap counts as dismissed and the run is ok"
+fi
+check_ok dialog-config-stays
+taps="$(grep -cxF "$DIALOG_TAP" "$WORK/calls" || true)"
+if [ "$(grep -c '^shell am force-stop com.android.systemui' "$WORK/calls")" -ne "$taps" ] || [ "$taps" -lt 6 ]; then
+  fail dialog-config-stays "System UI was not force-stopped once per tap ($taps taps)"
+elif ! grep -qF "NOTE: dialog still showing after tapping aerr_close" "$LOGFILE" \
+  || ! grep -qF "NOTE: force-stopping com.android.systemui to clear its dialog" "$LOGFILE"; then
+  fail dialog-config-stays "no NOTE for the dialog that stayed and its force-stop"
+else
+  echo "ok: dialog-config-stays: a dialog confirmed still present was force-stopped and the run is ok"
 fi
 
 # Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts

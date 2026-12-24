@@ -27,7 +27,9 @@
 # not focused after those rounds, and the configuration is then marked FAILED. When the focused window
 # cannot be read (dumpsys window fails, times out after its retry or prints no mCurrentFocus line),
 # recover_foreground fails closed at once, without BACK or a restart: the configuration is FAILED and a
-# recording a WARNING, naming the unreadable focus as an infrastructure verification failure.
+# recording a WARNING, naming the unreadable focus as an infrastructure verification failure. The same
+# applies to the read after tapping "Close app" on another package's dialog: no force-stop of that
+# package and no restart.
 #
 # An ANR or crash dialog of the app itself ("Not Responding" or "Application Error" naming
 # org.synchz.focusgarden) is an app fault, never a recovery: diagnostics are collected, the current
@@ -389,11 +391,17 @@ dialog_package() {
 }
 
 # dismiss_system_dialog <focus line>: clears an ANR or crash dialog of another package. Taps "Close app"
-# (aerr_close) from a fresh UI dump; when the tap is not possible or the dialog stays, force-stops the
-# package the dialog names. When the dialog names the app itself ($PACKAGE) it is an app fault: collects
-# diagnostics, sets APP_FAULT and returns 1 without touching the app. Returns 0 otherwise.
+# (aerr_close) from a fresh UI dump, then reads the focused window again with read_focus. That read has
+# three outcomes: the dialog is confirmed dismissed (any other focus, including "mCurrentFocus=null",
+# which means no window has focus): returns 0; the dialog is confirmed still present: force-stops the
+# package the dialog names, as when the tap is not possible, and returns 0; the read is unavailable
+# (see read_focus): the state is unknown, so it sets FOCUS_FAIL to an infrastructure verification
+# failure naming the cause, sets FOCUS_UNREADABLE, logs an ERROR and returns 1 at once, without a
+# force-stop. Its callers then return without starting the activity, and collect diagnostics once as
+# for an unreadable read in recover_foreground. When the dialog names the app itself ($PACKAGE) it is an
+# app fault: collects diagnostics, sets APP_FAULT and returns 1 without touching the app.
 dismiss_system_dialog() {
-  local focus="$1" dump="$WORK/dialog.xml" pkg now
+  local focus="$1" dump="$WORK/dialog.xml" pkg
   pkg="$(dialog_package "$focus")"
   if [ "$pkg" = "$PACKAGE" ]; then
     log "ERROR: $PACKAGE shows its own ANR or crash dialog (${focus})"
@@ -406,8 +414,13 @@ dismiss_system_dialog() {
     log "NOTE: dismissing system dialog (${pkg:-unknown package}) by tapping aerr_close"
     tap_node "$dump" android:id/aerr_close || true
     sleep 2
-    now="$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus || true)"
-    case "$now" in
+    if ! read_focus; then
+      FOCUS_FAIL="focused window unreadable after tapping Close app on a system dialog ($FOCUS_CAUSE)"
+      FOCUS_UNREADABLE=1
+      log "ERROR: $FOCUS_FAIL; not force-stopping ${pkg:-the dialog package} and not starting the activity"
+      return 1
+    fi
+    case "$FOCUS_LINE" in
       *"Not Responding"* | *"Application Error"*) ;;
       *) return 0 ;;
     esac
@@ -458,6 +471,9 @@ read_focus() {
 # one: the state is unknown, and BACK or a new start could hide an app ANR or crash dialog nobody saw.
 # It then sets FOCUS_FAIL to an infrastructure verification failure naming the cause, sets
 # FOCUS_UNREADABLE, logs an ERROR and returns 1 without pressing BACK and without starting the activity.
+# The same holds when the read after tapping Close app on another package's dialog is unavailable:
+# dismiss_system_dialog returns 1 with FOCUS_UNREADABLE set, and recover_foreground returns 1 before its
+# am start, in a round and after the last one.
 # It does not collect diagnostics itself: its callers do, once (config_failed, record_completed, the final
 # portrait wait), and the diagnostics name FOCUS_FAIL as the failure reason.
 recover_foreground() {
@@ -616,7 +632,9 @@ fresh_app() {
   # could then succeed and hide the fault. That dialog is handled as everywhere else
   # (dismiss_system_dialog): APP_FAULT is set, diagnostics are collected and fresh_app returns 1 without
   # a force-stop or a second start. A dialog of another package (System UI, the launcher) is dismissed
-  # and the recovery goes on.
+  # and the recovery goes on, unless the focus read after tapping Close app is unavailable: then
+  # FOCUS_FAIL and FOCUS_UNREADABLE are set (see dismiss_system_dialog) and fresh_app returns 1 without
+  # the force-stop and the second start; the caller collects the diagnostics.
   # The force-stop and the second start run only when the read confirmed that no app fault is showing.
   # When the read is unavailable, the state is unknown, not healthy: the dumpsys call exited non-zero
   # (including a timeout, 124, or 137 reported as 124, still failing after the wrapper's one read-only
@@ -665,6 +683,10 @@ fresh_app() {
     case "$focus" in
       *"Not Responding"* | *"Application Error"*)
         if ! dismiss_system_dialog "$focus"; then
+          if [ -n "$FOCUS_UNREADABLE" ]; then
+            log "ERROR: $FOCUS_FAIL after the timed out am start -W; not force-stopping and not starting again"
+            return 1
+          fi
           FRESH_FAIL="am start -W timed out ($why) with the app's own ANR or crash dialog in focus"
           log "ERROR: $FRESH_FAIL; not force-stopping and not starting again"
           return 1
