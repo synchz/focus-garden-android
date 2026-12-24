@@ -90,6 +90,24 @@ Fix (UI only, `capture-screens.sh` and the workflow unchanged): `FocusScreen` no
 | New and changed `FocusScreenLayoutTest` tests | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs them |
 | Visual evidence at font scale 2.0, portrait and landscape | `visual-evidence` job | not run | Runs in CI on the push; not yet seen passing. No screenshot of the new layout has been reviewed |
 
+## Phone landscape completion test fix (run 51474763855)
+
+Android CI run 51474763855 (head b3b1555), `emulator-launch` job 159072558707 (API 34, profile `pixel_6`): 1 of 105 `:app` instrumented tests failed, `FocusScreenLayoutTest.completionIsVisibleWithoutScrollingAt200PercentPhoneLandscape` ("The component with TestTag = 'focus_done' is not displayed!"). The completion line and Start passed the same check just before it.
+
+Root cause, a test host defect: the state was right (`TestStates.completed(10L)` is `COMPLETED`, so `Controls` shows Start and Done), but the host was not phone landscape. `createComposeRule` runs in the emulator's portrait window, 411 dp wide on `pixel_6`. `FocusScreenTestHost` drew the screen in `Box(Modifier.size(914.dp, 307.dp))`, and `size` is clamped to the incoming constraints, so the host was laid out 411 x 307 dp. That is still wider than tall, so `FocusScreen` chose the landscape arrangement, but after the 24 dp padding and the ring (half the width, about 181 dp) the column for the actions was only about 158 dp wide. At 200% the completion line wrapped onto several lines and Start and Done wrapped onto separate rows. That is more than the 60% cap (about 155 dp of 259 dp), so Done sat below the pinned area's viewport, entirely clipped. The idle and running PhoneLandscape tests passed only because a single button fits even in that narrow column. In a real 914 dp wide phone landscape window the column is about 600 dp wide, and the line, Start and Done fit on one line and one row.
+
+Fix:
+
+- Test host: `FocusScreenTestHost` now wraps the screen in `DeviceConfigurationOverride.ForcedSize(DpSize(width, height))` (Compose ui-test 1.9.5). It lays the content out at exactly the requested size in dp and lowers the density only when the size does not fit the window, so the portrait and 400 x 260 hosts keep the device density and their dp touch target assertions. `FocusScreenLayoutTest.show` now asserts that the host was laid out at the requested size (within 1 dp), so a clamped host fails loudly instead of testing a different window. The test's assertions (completion line, Start and Done entirely inside the window and the pinned area without scrolling) are unchanged.
+- UI hardening: in landscape the pinned actions may take up to 75% of the height (`ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE`), up from 60%. The ring sits beside the column there and stays visible, so the scrolling content can give up more room. In phone landscape at 200% that leaves space for a completion line that wraps onto a second line (for example a longer translation) above Start and Done. Portrait keeps 60%, since its ring scrolls with the content. Start stays pinned in both orientations.
+
+| Check | Command | Exit code | Result |
+|---|---|---|---|
+| Architecture check | `./.github/scripts/check-architecture.sh` | 0 | "Architecture check passed." |
+| Unit tests, lint, instrumented test compilation, debug APK | `./gradlew --no-daemon testDebugUnitTest lintDebug :app:compileDebugAndroidTestKotlin :app:assembleDebug` | 0 | BUILD SUCCESSFUL. JVM tests: `:app` 21, `:core:data` 83, `:feature:focus` 79, `:feature:garden` 29, `:feature:history` 43, 0 failures, 0 skipped |
+| `FocusScreenLayoutTest` with the forced size host | `./gradlew connectedDebugAndroidTest` | not run | No emulator on the workstation, by instruction. Compiled only; CI (`emulator-launch`, API 34) runs it |
+| Visual evidence job 159072559142 of run 51474763855 | `visual-evidence` job | not run | Still in progress when this fix was pushed; its result was not checked |
+
 ## Known limitations
 
 - The instrumented tests, including the 2 to 3 migration tests, have not run yet; they run in CI. Until then the migration is verified only by compilation, by Room's schema export and by reading.

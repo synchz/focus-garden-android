@@ -13,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,9 +45,24 @@ class FocusScreenLayoutTest {
         size: HostSize,
         fontScale: Float = 2f,
     ) {
+        var measured: DpSize? = null
         composeRule.setContent {
-            FocusScreenTestHost(state = state, events = events, fontScale = fontScale, size = size)
+            FocusScreenTestHost(
+                state = state,
+                events = events,
+                fontScale = fontScale,
+                size = size,
+                onHostMeasured = { measured = it },
+            )
         }
+        composeRule.waitForIdle()
+        // A host wider or taller than the test window must not be shrunk silently: PhoneLandscape
+        // (914 dp) was laid out 411 dp wide in the CI emulator's portrait window before ForcedSize.
+        val host = checkNotNull(measured) { "the host was not measured" }
+        assertTrue(
+            "host laid out at $host, not ${size.width} x ${size.height}",
+            abs(host.width.value - size.width.value) <= 1f && abs(host.height.value - size.height.value) <= 1f,
+        )
     }
 
     private fun assertUsable(tag: String) {

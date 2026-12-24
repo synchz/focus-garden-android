@@ -57,8 +57,18 @@ private const val SECONDS_PER_MINUTE = 60L
 private const val TIMER_TEXT_WIDTH_EM = 3.0f
 private const val MIN_TIMER_FONT_SCALE = 0.6f
 
-/** The pinned status line and actions never take more than this share of the window height. */
+/**
+ * The pinned status line and actions never take more than this share of the window height. In
+ * portrait the ring scrolls with the content above them, so that content keeps 40%.
+ */
 private const val ACTIONS_MAX_HEIGHT_FRACTION = 0.6f
+
+/**
+ * The same cap in landscape. The ring sits beside the column there and stays visible, so the actions
+ * may take more of the short height: at 200% font scale a completed session needs the completion
+ * line, Start and Done, and a longer (or translated) completion line can wrap onto a second line.
+ */
+private const val ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE = 0.75f
 
 /** Entry point for the Focus feature. Obtains the ViewModel and collects its state. */
 @Composable
@@ -208,12 +218,15 @@ fun FocusScreen(
             }
             // The status line and the actions stay pinned below the scrolling content, so the main
             // action is on screen without scrolling at 200% font scale in portrait and landscape.
-            // They scroll on their own only in a window too short for them (at most 60% of it).
+            // They scroll on their own only in a window too short for them (at most 60% of it in
+            // portrait and 75% in landscape).
+            val actionsMaxHeight = maxHeight *
+                if (landscape) ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE else ACTIONS_MAX_HEIGHT_FRACTION
             val actions: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = maxHeight * ACTIONS_MAX_HEIGHT_FRACTION)
+                        .heightIn(max = actionsMaxHeight)
                         .verticalScroll(actionsScrollState)
                         .testTag(FocusTestTags.ACTIONS),
                     horizontalAlignment = Alignment.CenterHorizontally,
