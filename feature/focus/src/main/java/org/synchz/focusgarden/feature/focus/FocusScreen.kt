@@ -1,6 +1,10 @@
 package org.synchz.focusgarden.feature.focus
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,11 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,14 +33,17 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -72,15 +82,39 @@ private const val ACTIONS_MAX_HEIGHT_FRACTION = 0.6f
  */
 private const val ACTIONS_MAX_HEIGHT_FRACTION_LANDSCAPE = 0.75f
 
-/** Entry point for the Focus feature. Obtains the ViewModel and collects its state. */
+/**
+ * Entry point for the Focus feature. Obtains the ViewModels and collects their state.
+ *
+ * It also owns the platform side of the notification opt-in: whether the system allows this app's
+ * notifications (read again on every resume, since the user can change it in system settings) and
+ * the Android 13 permission request. A denied or never answered request stores the choice anyway
+ * and never fails: completion then stays in the app until notifications are allowed.
+ */
 @Composable
 fun FocusRoute(
     modifier: Modifier = Modifier,
     viewModel: FocusViewModel = hiltViewModel(),
+    preferencesViewModel: FocusPreferencesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val preferences by preferencesViewModel.uiState.collectAsStateWithLifecycle()
     // Reconcile a session that ran out while the app was in the background.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onForegrounded() }
+
+    val context = LocalContext.current
+    var showPreferences by rememberSaveable { mutableStateOf(false) }
+    var notificationsAllowed by remember { mutableStateOf(NotificationAccess.allowed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notificationsAllowed = NotificationAccess.allowed(context)
+    }
+    val permissionRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // Whatever the answer: store the choice and fall back to in-app feedback if not allowed.
+        notificationsAllowed = NotificationAccess.allowed(context)
+        preferencesViewModel.onCompletionNotificationChanged(true)
+    }
+
     FocusScreen(
         state = state,
         onPresetSelected = viewModel::onPresetSelected,
@@ -96,7 +130,32 @@ fun FocusRoute(
         onInterruptionDismissed = viewModel::onInterruptionDismissed,
         reduceMotion = rememberReduceMotion(),
         modifier = modifier,
+        hapticsEnabled = preferences.loaded && preferences.hapticsEnabled,
+        onPreferencesClicked = { showPreferences = true },
     )
+
+    if (showPreferences) {
+        FocusPreferencesSheet(
+            state = preferences,
+            notificationsAllowed = notificationsAllowed,
+            onHapticsChanged = preferencesViewModel::onHapticsChanged,
+            onCompletionNotificationChanged = { enable ->
+                val action = NotificationOptIn.actionFor(
+                    enable = enable,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    permissionGranted = NotificationAccess.permissionGranted(context),
+                )
+                when (action) {
+                    OptInAction.SAVE -> preferencesViewModel.onCompletionNotificationChanged(enable)
+                    OptInAction.REQUEST_PERMISSION_THEN_SAVE -> NotificationAccess.permissionName()
+                        ?.let(permissionRequest::launch)
+                        ?: preferencesViewModel.onCompletionNotificationChanged(enable)
+                }
+            },
+            onDismiss = { showPreferences = false },
+            onOpenNotificationSettings = { NotificationAccess.openSettings(context) },
+        )
+    }
 }
 
 /**
@@ -118,7 +177,11 @@ fun FocusRoute(
  * The only state kept here belongs to animations: the ring position and the id of the last
  * celebrated completion. With [reduceMotion] nothing animates.
  *
+ * @param hapticsEnabled Whether a completion this screen watched is confirmed with a haptic.
+ * @param onPreferencesClicked Opens the completion preferences. The top bar button is shown only
+ * when this is set.
  * @param onCelebrationStarted Called each time the completion animation starts. For tests.
+ * @param onHapticPerformed Called each time the completion haptic is performed. For tests.
  */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -137,7 +200,10 @@ fun FocusScreen(
     onInterruptionDismissed: () -> Unit,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
+    hapticsEnabled: Boolean = false,
+    onPreferencesClicked: (() -> Unit)? = null,
     onCelebrationStarted: () -> Unit = {},
+    onHapticPerformed: () -> Unit = {},
 ) {
     // Round up so the display reads 00:00 only when the session is really over.
     val totalSeconds = (state.remainingMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
@@ -169,6 +235,12 @@ fun FocusScreen(
         watchedSessionRun = watchedSessionRun,
         reduceMotion = reduceMotion,
         onStarted = onCelebrationStarted,
+    )
+    CompletionHaptic(
+        completionId = state.completionId,
+        watchedSessionRun = watchedSessionRun,
+        hapticsEnabled = hapticsEnabled,
+        onPerformed = onHapticPerformed,
     )
 
     Surface(modifier = modifier.fillMaxSize()) {
@@ -290,7 +362,7 @@ fun FocusScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                         ) {
-                            Header()
+                            Header(onPreferencesClicked)
                             PresetRow(state, onPresetSelected)
                             TagRow(state, onTagSelected)
                             extras()
@@ -313,7 +385,7 @@ fun FocusScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(FocusSpacing.md),
                     ) {
-                        Header()
+                        Header(onPreferencesClicked)
                         PresetRow(state, onPresetSelected)
                         TagRow(state, onTagSelected)
                         ring()
@@ -392,15 +464,41 @@ private fun ringDescription(state: FocusUiState): String =
 private fun Modifier.announced(active: Boolean): Modifier =
     if (active) semantics { liveRegion = LiveRegionMode.Polite } else this
 
+/**
+ * The top bar: the title, centred, and the button that opens the completion preferences at the
+ * end. The title keeps its own width, so at large font scales it wraps instead of meeting the button.
+ */
 @Composable
-private fun Header() {
-    Text(
-        text = stringResource(R.string.focus_title),
-        style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier
-            .testTag(FocusTestTags.TITLE)
-            .semantics { heading() },
-    )
+private fun Header(onPreferencesClicked: (() -> Unit)?) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource(R.string.focus_title),
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .padding(horizontal = FocusSpacing.minTouchTarget)
+                .testTag(FocusTestTags.TITLE)
+                .semantics { heading() },
+        )
+        if (onPreferencesClicked != null) {
+            IconButton(
+                onClick = onPreferencesClicked,
+                // Material 3 1.4 draws IconButton in a 40 dp container and adds the 48 dp
+                // interactive margin outside its clickable node, so the clickable (and the
+                // tagged semantics node) measured 40 dp. Fixing the size at the 48 dp touch
+                // target makes the clickable itself 48 dp; the icon stays 24 dp and centred.
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(FocusSpacing.minTouchTarget)
+                    .testTag(FocusTestTags.PREFERENCES_BUTTON),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_focus_preferences),
+                    contentDescription = stringResource(R.string.focus_preferences_open),
+                )
+            }
+        }
+    }
     Text(
         text = stringResource(R.string.focus_choose_length),
         style = MaterialTheme.typography.bodyLarge,

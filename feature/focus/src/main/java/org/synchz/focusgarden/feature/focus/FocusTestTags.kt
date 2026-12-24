@@ -67,6 +67,30 @@ object FocusTestTags {
     /** The group of tag chips. */
     const val TAGS = "focus_tags"
 
+    /** The top bar button that opens the preferences sheet. */
+    const val PREFERENCES_BUTTON = "focus_preferences_button"
+
+    /** The preferences sheet. */
+    const val PREFERENCES_SHEET = "focus_preferences_sheet"
+
+    /** The completion haptic switch row in the preferences sheet. */
+    const val PREFERENCES_HAPTICS = "focus_preferences_haptics"
+
+    /** The completion notification switch row in the preferences sheet. */
+    const val PREFERENCES_NOTIFICATION = "focus_preferences_notification"
+
+    /** The note that notifications are blocked and completion is shown in the app. */
+    const val PREFERENCES_BLOCKED_HINT = "focus_preferences_blocked_hint"
+
+    /** The button next to [PREFERENCES_BLOCKED_HINT] that opens the system notification settings. */
+    const val PREFERENCES_OPEN_SETTINGS = "focus_preferences_open_settings"
+
+    /** The message shown when a preference could not be stored. */
+    const val PREFERENCES_SAVE_ERROR = "focus_preferences_save_error"
+
+    /** The Close button of the preferences sheet. */
+    const val PREFERENCES_CLOSE = "focus_preferences_close"
+
     private const val PRESET_PREFIX = "focus_preset_"
     private const val TAG_PREFIX = "focus_tag_"
 
