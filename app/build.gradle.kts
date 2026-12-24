@@ -79,7 +79,9 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    testImplementation(testFixtures(project(":core:domain")))
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     // Fake clocks for instrumented tests that seed an in-memory Room repository.
     androidTestImplementation(testFixtures(project(":core:domain")))

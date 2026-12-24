@@ -45,4 +45,14 @@
     <string name="focus_error_cancel">Could not cancel the session. It is still active. Try again.</string>
     <string name="focus_error_complete">Could not save the finished session. It will be saved on the next try.</string>
     <string name="focus_error_dismiss_notice">Could not dismiss the notice. Try again.</string>
+    <string name="focus_preferences_open">Completion preferences</string>
+    <string name="focus_preferences_title">Completion feedback</string>
+    <string name="focus_preferences_haptics">Vibrate on completion</string>
+    <string name="focus_preferences_haptics_description">A short vibration when a session you are watching completes.</string>
+    <string name="focus_preferences_notification">Notify on completion</string>
+    <string name="focus_preferences_notification_description">A notification on this device when a session completes while Focus Garden is in the background.</string>
+    <string name="focus_preferences_notification_blocked">Notifications are not allowed for Focus Garden, so completions are shown in the app only. You can allow them in system settings.</string>
+    <string name="focus_preferences_open_settings">Open notification settings</string>
+    <string name="focus_preferences_save_error">Could not save that change. Try again.</string>
+    <string name="focus_preferences_close">Close</string>
 </resources>
