@@ -81,14 +81,19 @@ SHOTS=0
 log() { echo "$*" | tee -a "$LOG"; }
 
 # Every adb call is bounded: the emulator sometimes stops answering adb and uiautomator for many minutes,
-# and an unbounded call then hangs the job until the CI job limit cancels it. A call that times out is
-# logged as a NOTE and retried once; a second timeout returns 124 so the caller's error path applies.
-# Commands that change device or app state and are not safe to run twice ("input tap", "input swipe",
-# "input keyevent", "input text", "am force-stop", "pm clear") are never retried: a call that timed out
-# may still have run on the device, so a retry could tap twice or clear the app again behind the
-# caller's back. Their first timeout returns 124 at once. Read-only and idempotent calls keep one retry.
+# and an unbounded call then hangs the job until the CI job limit cancels it. "timeout -k" sends SIGTERM
+# at the limit and SIGKILL after the grace period, so a call that ignores SIGTERM ends too: the wrapper
+# then sees exit 137 instead of 124 and treats both as a timeout. A timeout is logged as a NOTE (with the
+# raw exit code) and returns 124, so the caller's error path applies.
+# Only read-only calls are retried, once: those listed in adb_read_only (an allowlist, so a call that is
+# not listed is never retried). A call that changes device or app state ("input tap", "input swipe",
+# "input keyevent", "input text", "am force-stop", "am start", "pm clear", "settings put", "wm" or
+# "cmd window" user-rotation, "cmd uimode night yes|no", "install", "rm", "screenrecord", "pkill") may
+# still have run on the device after it timed out, so a retry could tap twice, start the activity again
+# or clear the app again behind the caller's back. Its first timeout returns 124 at once.
 # CAPTURE_ADB_TIMEOUT and CAPTURE_ADB_KILL_AFTER override the per call limit and the kill grace period
 # (seconds; defaults 60 and 10), so the self test (test-capture-screens.sh) can run with short limits.
+# ADB_RETRIES=0 turns the retry off for read-only calls too (cleanup, the screenrecord call).
 # stdout of each attempt goes to a temp file and is passed on only for an attempt that did not time
 # out, so a retried "adb exec-out screencap -p > file" never leaves the bytes of two attempts in one file.
 # stderr is passed through as it is. NOTE lines go to the capture log and to the script's own stderr
@@ -97,18 +102,30 @@ ADB_CALL_TIMEOUT="${CAPTURE_ADB_TIMEOUT:-60}"
 ADB_KILL_AFTER="${CAPTURE_ADB_KILL_AFTER:-10}"
 ADB_RETRIES=1
 exec 3>&2
-# adb_no_retry <adb args>: succeeds for the non-idempotent commands listed above.
-adb_no_retry() {
-  [ "${1:-}" = shell ] || return 1
-  case "${2:-} ${3:-}" in
-    "input tap" | "input swipe" | "input keyevent" | "input text" | "am force-stop" | "pm clear") return 0 ;;
+# adb_read_only <adb args>: succeeds only for the read-only calls that may be retried. "wm size" and
+# "cmd uimode night" count only without a value (a value would set it); "uiautomator dump" writes only
+# its own dump file, which the next dump overwrites.
+adb_read_only() {
+  case "${1:-}" in
+    exec-out) [ "${2:-}" = screencap ] ;;
+    pull) return 0 ;;
+    logcat) [ "${2:-}" = -d ] ;;
+    shell)
+      case "${2:-}" in
+        dumpsys | getprop | cat) return 0 ;;
+        uiautomator) [ "${3:-}" = dump ] ;;
+        settings) [ "${3:-}" = get ] ;;
+        wm) [ "${3:-}" = size ] && [ "$#" -eq 3 ] ;;
+        cmd) [ "${3:-} ${4:-}" = "uimode night" ] && [ "$#" -eq 4 ] ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
   esac
-  return 1
 }
 adb_bounded() {
-  local limit="$1" attempt=0 rc out retries="$ADB_RETRIES"
+  local limit="$1" attempt=0 rc out retries=0
   shift
-  if adb_no_retry "$@"; then retries=0; fi
+  if adb_read_only "$@"; then retries="$ADB_RETRIES"; fi
   while :; do
     out="$(mktemp "$WORK/adb-out.XXXXXX")"
     rc=0
@@ -119,7 +136,7 @@ adb_bounded() {
       return "$rc"
     fi
     rm -f "$out"
-    echo "NOTE: adb $* timed out after ${limit}s (attempt $((attempt + 1)))" | tee -a "$LOG" >&3
+    echo "NOTE: adb $* timed out after ${limit}s (attempt $((attempt + 1)), exit $rc)" | tee -a "$LOG" >&3
     if [ "$attempt" -ge "$retries" ]; then
       return 124
     fi
@@ -327,14 +344,16 @@ scroll_up() {
   adb shell input swipe "$x" "$y1" "$x" "$y2" 400
 }
 
-# collect_diag <tag>: writes $LABEL-diag-<tag>.txt (focused window, resumed activity, filtered logcat,
-# head of the latest UI dump) and $LABEL-diag-<tag>.png. Every command is tolerant. Sets DIAG_FILES to
+# collect_diag <tag>: writes $LABEL-diag-<tag>.txt (the recorded failure reason: APP_FAULT, FOCUS_FAIL or
+# FRESH_FAIL with the failed command; focused window, resumed activity, filtered logcat, head of the
+# latest UI dump) and $LABEL-diag-<tag>.png. Every command is tolerant. Sets DIAG_FILES to
 # the names of the files that exist, for the manifest.
 collect_diag() {
   local tag="$1" txt png
   txt="$OUT/$LABEL-diag-$tag.txt"
   png="$OUT/$LABEL-diag-$tag.png"
   {
+    echo "== failure reason: ${APP_FAULT:-${FOCUS_FAIL:-${FRESH_FAIL:-none recorded}}}"
     echo "== dumpsys window (mCurrentFocus, mFocusedApp)"
     adb shell dumpsys window 2>&1 | grep -E 'mCurrentFocus|mFocusedApp' || true
     echo "== dumpsys activity activities (mResumedActivity, topResumedActivity)"
@@ -500,8 +519,9 @@ screenshot() {
 
 # Starts from a clean app state and the Focus screen on top.
 # Returns 1 when the app is in an ANR or crash dialog of its own or cannot be brought to the foreground.
-# Returns the exit code of the failing command (124 for a timeout) when force-stop, pm clear or the
-# activity start fails, and sets FRESH_FAIL to which command failed. Callers use "if ! fresh_app",
+# Returns the exit code of the failing command (124 for a timeout, also when the call had to be killed
+# with exit 137) when force-stop, pm clear or the activity start (am start -W) fails, and sets FRESH_FAIL
+# to which command failed. Callers use "if ! fresh_app",
 # which turns set -e off inside the function, so every step checks its result explicitly: otherwise a
 # successful am start would hide a pm clear that timed out, and the evidence would look valid for an
 # app whose data was not cleared. pm clear and am start -W can exit 0 while printing a failure

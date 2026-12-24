@@ -3,10 +3,11 @@
 #
 # Puts a fake adb and a no-op sleep first on PATH and runs the script once per scenario with short
 # adb limits (CAPTURE_ADB_TIMEOUT, CAPTURE_ADB_KILL_AFTER). It checks that a normal run gives ok
-# results, and that a pm clear that times out, a failing force-stop or an am start -W that reports an
-# error make every configuration FAILED and every recording a WARNING, naming the failed command, and
-# never ok. It also checks that pm clear and taps are not retried after a timeout while a read-only call
-# is. Needs bash, python3 and coreutils (timeout).
+# results, and that a pm clear or an am start -W that times out, a failing force-stop or an am start -W
+# that reports an error make every configuration FAILED and every recording a WARNING, naming the failed
+# command, and never ok. It also checks that only read-only calls (the adb_read_only allowlist) are
+# retried after a timeout, and that a call which ignores SIGTERM is killed by "timeout -k" (exit 137),
+# which counts as a timeout too. Needs bash, python3 and coreutils (timeout).
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/capture-screens.sh"
@@ -50,15 +51,22 @@ cat > "$WORK/bin/adb" <<EOF
 REAL_SLEEP="$REAL_SLEEP"
 EOF
 cat >> "$WORK/bin/adb" <<'EOF'
-# Fake adb. FAKE_MODE: ok, pm-clear-hang (every pm clear hangs past the limit), force-stop-fail
-# (am force-stop exits 1), am-start-error (am start -W exits 0 but prints an error), getprop-hang
-# (the read-only getprop hangs: it must be retried once). Device state lives in $FAKE_WORK/state.
-# Every call is appended to $FAKE_WORK/calls.
+# Fake adb. FAKE_MODE: ok, pm-clear-hang (every pm clear hangs past the limit), am-start-hang (every
+# am start -W hangs), force-stop-fail (am force-stop exits 1), am-start-error (am start -W exits 0 but
+# prints an error), getprop-hang (the read-only getprop hangs: it must be retried once). A mode ending
+# in -ignore-term hangs with SIGTERM ignored (the ignored disposition survives exec), so only the
+# SIGKILL of "timeout -k" ends it and the wrapper sees exit 137. Device state lives in
+# $FAKE_WORK/state. Every call is appended to $FAKE_WORK/calls.
 set -u
 st="$FAKE_WORK/state"
 mkdir -p "$st"
 echo "$*" >> "$FAKE_WORK/calls"
-hang() { exec "$REAL_SLEEP" 30; }
+IGNORE_TERM=0
+case "$FAKE_MODE" in *-ignore-term) IGNORE_TERM=1; FAKE_MODE="${FAKE_MODE%-ignore-term}" ;; esac
+hang() {
+  if [ "$IGNORE_TERM" = 1 ]; then trap '' TERM; fi
+  exec "$REAL_SLEEP" 30
+}
 case "$1" in
   install|logcat) exit 0 ;;
   exec-out)
@@ -102,6 +110,7 @@ case "$1 ${2:-}" in
     echo Success; exit 0 ;;
   "am start")
     if [ "$3" = -W ]; then
+      [ "$FAKE_MODE" = am-start-hang ] && hang
       if [ "$FAKE_MODE" = am-start-error ]; then
         echo "Starting: Intent { cmp=org.synchz.focusgarden/.MainActivity }"
         echo "Error type 3"
@@ -186,9 +195,9 @@ check_ok ok
 
 check_fresh_fail pm-clear-hang "pm clear failed (exit 124)"
 # N04: pm clear is not retried after a timeout (one NOTE per call, never an attempt 2).
-if grep -qE 'NOTE: adb shell pm clear .* \(attempt 2\)' "$LOGFILE"; then
+if grep -qE 'NOTE: adb shell pm clear .* \(attempt 2' "$LOGFILE"; then
   fail pm-clear-hang "pm clear was retried after a timeout"
-elif ! grep -qE 'NOTE: adb shell pm clear .* \(attempt 1\)' "$LOGFILE"; then
+elif ! grep -qE 'NOTE: adb shell pm clear .* \(attempt 1, exit 124\)' "$LOGFILE"; then
   fail pm-clear-hang "no timeout NOTE for pm clear"
 else
   echo "ok: pm-clear-hang: pm clear timed out and was not retried"
@@ -206,28 +215,85 @@ check_fresh_fail am-start-error "am start -W reported a failure"
 
 # N04, the other side: a read-only call that times out is retried once, and the run is still ok.
 check_ok getprop-hang
-if grep -qE 'NOTE: adb shell getprop .* \(attempt 2\)' "$LOGFILE"; then
+if grep -qE 'NOTE: adb shell getprop .* \(attempt 2, exit 124\)' "$LOGFILE"; then
   echo "ok: getprop-hang: the read-only getprop was retried once"
 else
   fail getprop-hang "getprop was not retried"
 fi
 
-# N04: the no-retry rule in the wrapper covers taps, swipes, key events, force-stop and pm clear.
+# B02: an am start -W that times out fails fresh_app like pm clear and force-stop do, it is not retried
+# (am start changes state), and the failed command is named in the diagnostics file.
+check_fresh_fail am-start-hang "am start -W failed (exit 124)"
+if grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
+  fail am-start-hang "am start -W was retried after a timeout"
+elif ! grep -qE 'NOTE: adb shell am start -W .* \(attempt 1, exit 124\)' "$LOGFILE"; then
+  fail am-start-hang "no timeout NOTE for am start -W"
+elif ! grep -qF "== failure reason: am start -W failed (exit 124)" "$OUTDIR/fake-diag-light-fresh.txt"; then
+  fail am-start-hang "diagnostics do not name the failed am start -W"
+else
+  echo "ok: am-start-hang: am start -W timed out, was not retried and is named in the diagnostics"
+fi
+
+# Kill path: a call that ignores SIGTERM is ended by the SIGKILL of "timeout -k" (exit 137), which counts
+# as a timeout. First the fake on its own, then through the wrapper.
+rc=0
+env FAKE_WORK="$WORK" FAKE_MODE=getprop-hang timeout -k 1 1 "$WORK/bin/adb" shell getprop ro.build.version.sdk || rc=$?
+rc2=0
+env FAKE_WORK="$WORK" FAKE_MODE=getprop-hang-ignore-term timeout -k 1 1 "$WORK/bin/adb" shell getprop ro.build.version.sdk || rc2=$?
+if [ "$rc" -eq 124 ] && [ "$rc2" -eq 137 ]; then
+  echo "ok: kill path: a plain hang ends on SIGTERM (124), the SIGTERM-ignoring one only on SIGKILL (137)"
+else
+  fail kill-path "timeout -k gave $rc (plain, expected 124) and $rc2 (ignoring SIGTERM, expected 137)"
+fi
+# A read-only call killed with 137: NOTE with exit 137, retried once, the run is still ok.
+check_ok getprop-hang-ignore-term
+if [ "$(grep -cE 'NOTE: adb shell getprop .* exit 137\)' "$LOGFILE")" -eq 2 ] \
+  && grep -qE 'NOTE: adb shell getprop .* \(attempt 2, exit 137\)' "$LOGFILE"; then
+  echo "ok: getprop-hang-ignore-term: exit 137 logged as a timeout NOTE and the read-only call retried once"
+else
+  fail getprop-hang-ignore-term "exit 137 was not treated as a timeout with one retry"
+fi
+# A no-retry call killed with 137: one NOTE, no retry, and fresh_app fails the configuration.
+check_fresh_fail pm-clear-hang-ignore-term "pm clear failed (exit 124)"
+if grep -qE 'NOTE: adb shell pm clear .* \(attempt 2' "$LOGFILE"; then
+  fail pm-clear-hang-ignore-term "pm clear was retried after exit 137"
+elif ! grep -qE 'NOTE: adb shell pm clear .* \(attempt 1, exit 137\)' "$LOGFILE"; then
+  fail pm-clear-hang-ignore-term "no exit 137 NOTE for pm clear"
+else
+  echo "ok: pm-clear-hang-ignore-term: pm clear killed with 137, not retried, configurations FAILED"
+fi
+check_fresh_fail am-start-hang-ignore-term "am start -W failed (exit 124)"
+if grep -qE 'NOTE: adb shell am start -W .* \(attempt 2' "$LOGFILE"; then
+  fail am-start-hang-ignore-term "am start -W was retried after exit 137"
+elif ! grep -qE 'NOTE: adb shell am start -W .* \(attempt 1, exit 137\)' "$LOGFILE"; then
+  fail am-start-hang-ignore-term "no exit 137 NOTE for am start -W"
+else
+  echo "ok: am-start-hang-ignore-term: am start -W killed with 137, not retried, configurations FAILED"
+fi
+
+# N04: only the read-only allowlist in the wrapper is retried; every state changing or unlisted call is not.
 if bash -c '
   set -e
-  eval "$(sed -n "/^adb_no_retry() {/,/^}/p" "$1")"
-  for c in "shell input tap 1 2" "shell input swipe 1 2 3 4 400" "shell input keyevent KEYCODE_BACK" \
-           "shell am force-stop p" "shell pm clear p"; do
-    adb_no_retry $c || { echo "retried: $c"; exit 1; }
+  eval "$(sed -n "/^adb_read_only() {/,/^}/p" "$1")"
+  for c in "exec-out screencap -p" "pull /sdcard/x y" "logcat -d -b main -t 400" \
+           "shell uiautomator dump /sdcard/window_dump.xml" "shell dumpsys window" \
+           "shell dumpsys activity activities" "shell getprop ro.build.version.sdk" "shell wm size" \
+           "shell settings get system font_scale" "shell cmd uimode night" "shell cat /proc/version"; do
+    adb_read_only $c || { echo "not retried: $c"; exit 1; }
   done
-  for c in "shell dumpsys window" "shell settings get system font_scale" "exec-out screencap -p" \
-           "shell am start -n a" "pull /sdcard/x y"; do
-    if adb_no_retry $c; then echo "not retried: $c"; exit 1; fi
+  for c in "shell input tap 1 2" "shell input swipe 1 2 3 4 400" "shell input keyevent KEYCODE_BACK" \
+           "shell input text x" "shell am force-stop p" "shell am start -n a" "shell am start -W -n a" \
+           "shell pm clear p" "shell settings put system font_scale 1.0" "shell wm user-rotation lock 1" \
+           "shell wm user-rotation free" "shell cmd window user-rotation lock 1" "shell cmd uimode night yes" \
+           "shell cmd uimode night no" "shell wm size 1080x1920" "install -r a.apk" "shell rm -f /sdcard/v" \
+           "shell screenrecord --time-limit 180 /sdcard/v" "shell pkill -2 screenrecord" "logcat" \
+           "shell unlisted-command"; do
+    if adb_read_only $c; then echo "retried: $c"; exit 1; fi
   done
 ' _ "$SCRIPT"; then
-  echo "ok: adb_no_retry covers taps, swipes, key events, force-stop and pm clear only"
+  echo "ok: adb_read_only allows the read-only calls only"
 else
-  fail adb_no_retry "wrong classification"
+  fail adb_read_only "wrong classification"
 fi
 
 if [ "$failures" -ne 0 ]; then
