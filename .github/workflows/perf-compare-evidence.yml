@@ -1,0 +1,90 @@
+name: perf-compare-evidence
+
+# Verification run for toolkit issue #50: baseline and post-change startup
+# measurements of this app on an emulator, compared with aat perf-compare.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AAT_TOOLKIT_SHA: fb6d55a78a25f253673507f6e917bb9908da1773
+  BASELINE_REF: 875ce00851a07010b493d74f1ec49d82518d9988
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: synchz/agent-toolkit-for-android
+          ref: fb6d55a78a25f253673507f6e917bb9908da1773
+          path: aat-toolkit
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Build the post-change APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build the baseline APK
+        run: |
+          mkdir -p perf-evidence
+          cp app/build/outputs/apk/debug/app-debug.apk perf-evidence/candidate.apk
+          git worktree add --detach ../baseline "$BASELINE_REF"
+          cp local.properties ../baseline/ 2>/dev/null || echo "sdk.dir=$ANDROID_HOME" > ../baseline/local.properties
+          (cd ../baseline && ./gradlew :app:assembleDebug)
+          cp ../baseline/app/build/outputs/apk/debug/app-debug.apk perf-evidence/baseline.apk
+          sha256sum perf-evidence/baseline.apk perf-evidence/candidate.apk | tee perf-evidence/apk-sha256.txt
+
+      - name: Measure cold startup on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-boot-timeout: 600
+          cores: 4
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: bash .github/scripts/perf-measure.sh
+
+      - name: Record and compare
+        run: |
+          python3 aat-toolkit/scripts/aat.py perf-record --root . --input perf-evidence/baseline-input.json --label baseline --out perf-evidence/baseline.json
+          python3 aat-toolkit/scripts/aat.py perf-record --root . --input perf-evidence/candidate-input.json --label post-change --out perf-evidence/candidate.json
+          python3 aat-toolkit/scripts/aat.py perf-compare --root . --baseline perf-evidence/baseline.json --candidate perf-evidence/candidate.json --format json > perf-evidence/compare.json || echo "perf-compare exit $?"
+          python3 aat-toolkit/scripts/aat.py perf-compare --root . --baseline perf-evidence/baseline.json --candidate perf-evidence/candidate.json || true
+          cat perf-evidence/compare.json
+
+      - name: Upload perf evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: perf-compare-evidence
+          path: perf-evidence/
+          retention-days: 14
